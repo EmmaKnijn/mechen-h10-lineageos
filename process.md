@@ -1,0 +1,266 @@
+# Building LineageOS 20 (Android 13) for the MECHEN H10 (`m404`)
+
+This document records the complete, reproducible engineering process for analyzing the official MECHEN H10 firmware, designing a device-specific MECHEN H10 overlay, compiling a **Vanilla LineageOS 20 (Android 13)** image with **TrebleDroid (`lineage-20-td`)** patches from source on a remote Docker build host, packaging flashable artifacts, verifying compatibility offline against the stock firmware, and safely flashing/recovering the device.
+
+---
+
+## 1. Device & Official Firmware Analysis
+
+### Source Firmware Package
+- **Directory**: `R04A_62_3_32_4inch_M404_M_20250711/` (SP Flash Tool package, 3.5 GiB total)
+- **USB Device ID (normal Android MTP+ADB)**: `0e8d:201d MediaTek Inc. MECHEN H10`
+- **Scatter file**: `MT6765_Android_scatter.txt` (`platform: MT6765`, `project: k62v1_64_bsp`, `storage: EMMC`, `block_size: 0x20000`)
+
+### Hardware & Kernel Profile (Extracted from `boot.img` & DTB)
+
+| Component | Details | Source |
+| :--- | :--- | :--- |
+| **SoC / Board** | MediaTek MT6762 / MT6765 (`k62v1_64_bsp`, Cortex-A53 octa-core) | `MT6765_Android_scatter.txt`, `vendor_a/build.prop` |
+| **ABI / Userspace** | 64-bit + 32-bit (`arm64-v8a`, `armeabi-v7a`, `armeabi`), `zygote64_32`, `binder64` | `vendor_a/build.prop` |
+| **Boot Image** | Android Boot Header v2, `page_size=2048`, embedded DTB (`100,349` bytes), `fastbootd` in recovery ramdisk | `boot.img` header |
+| **Kernel** | ARM64 **Linux 4.19.191** (`clang 11.0.1`), 4K pages | `boot.img` decompressed `Image` |
+| **Filesystems** | `CONFIG_EXT4_FS=y`, `CONFIG_EXT4_ENCRYPTION=y`; **`CONFIG_EROFS_FS` & `CONFIG_F2FS_FS` disabled** | Kernel `IKCONFIG` |
+| **SELinux** | `CONFIG_SECURITY_SELINUX=y`; **`CONFIG_SECURITY_SELINUX_DEVELOP` & `_DISABLE` NOT set** (strictly enforcing) | Kernel `IKCONFIG` |
+| **Kernel Features** | `CONFIG_BPF=y`, `CONFIG_CGROUP_BPF=y`, `CONFIG_BPF_SYSCALL=y`, `CONFIG_BPF_JIT_ALWAYS_ON=y`, `CONFIG_ANDROID_BINDERFS=y`, `CONFIG_OVERLAY_FS=y`, `CONFIG_PSI=y`, `CONFIG_DM_VERITY=y`; `CONFIG_USERFAULTFD` disabled | Kernel `IKCONFIG` |
+| **Hardware Peripherals (DTB)** | `mt6357` PMIC + audio codec (`mt_soc_codec_63xx`, `accdet` 3.5mm jack, LEDs), `eta696x_charger`, `mt6765-consys` (Wi-Fi `gen4m` / BT `connac1x` / FM `mt6631`), `cap_touch`, `hifi-gpio`, physical DAP keys (`nextsongkey`, `previoussongkey`) | `boot.img` embedded DTB |
+| **Display** | 4-inch panel, `ro.sf.lcd_density=210`, `ORIENTATION_0`, no HDR, `ro.hardware.egl=meow`, `hwcomposer=mtk_common` (HWC 2.1), `debug.renderengine.backend=skiagl` | `vendor_a/build.prop` |
+| **OEM Unlock** | `ro.oem_unlock_supported=1` | `vendor_a/build.prop` |
+
+### Partition Scheme, AVB 2.0 & Stock Treble Split
+
+1. **A/B Seamless Updates + Virtual A/B Dynamic Partitions**:
+   - Slots `_a` and `_b` exist for `boot`, `dtbo`, `vbmeta`, `vbmeta_system`, `vbmeta_vendor`, `lk`, `tee`, `md1img`, `scp`, `spmfw`, `sspm`, `gz`.
+   - `super` partition size: `0x128a00000` (`4,976,541,696` bytes / `4.63 GiB`), `metadata_max_size=65536`, `metadata_slot_count=3`, `virtual_ab_device`, groups `main_a` and `main_b` (`4,974,444,544` bytes max each).
+   - Stock dynamic partitions inside `super.img`:
+     - `product_a`: `683,638,784` bytes (`652.0 MiB`)
+     - `system_a`: `2,404,675,584` bytes (`2,293.3 MiB`)
+     - `system_b`: `129,368,064` bytes (`123.4 MiB`)
+     - `vendor_a`: `368,828,416` bytes (`351.7 MiB`)
+     - `product_b`, `vendor_b`: `0` bytes
+   - `/data` uses FBE v2 (`inlinecrypt`, `fileencryption=aes-256-xts:aes-256-cts:v2`, metadata key directory on `/dev/block/by-name/md_udc` mounted at `/metadata`).
+
+2. **AVB 2.0 Verification Chain (`avbtool info_image`)**:
+   - `vbmeta.img` (SHA256_RSA2048, `Flags: 0`) chains `boot`, `vbmeta_system`, `vbmeta_vendor`, and verifies `dtbo` by hash.
+   - `vbmeta_vendor.img`: `com.android.build.vendor.os_version = 12`, `careai/AIM-H1/AIM-H1:11/RP1A.200720.011/1712235911:user/release-keys`, `security_patch = 2023-03-05`.
+   - `vbmeta_system.img`: `com.android.build.system.os_version = 13`, `SUNMAX/Tab_6_4G/Tab_6_4G:12/SP1A.210812.016/47216:user/release-keys`, `security_patch = 2023-04-05`.
+
+3. **Why TrebleDroid + LineageOS 20 (Android 13) Is the Optimal Architecture**:
+   - The official MECHEN firmware **already** ships a Project Treble split (`ro.treble.enabled=true`): an **Android 12 (`ro.vndk.version=31`, `plat_sepolicy_vers=31.0`, VINTF `target-level=5`)** vendor partition paired with a generic **Android 13 (`SDK 33`)** system image (`sys_mssi_64_cn`).
+   - Keeping the stock `vendor_a` and stock `boot.img` (Linux `4.19.191`) preserves 100% of MediaTek's proprietary HALs (`audio@7.0`, `bluetooth@1.1`, `graphics.composer@2.1`, `wifi@1.0`, `keymaster@4.1`, `mt6357`, `eta696x`, `hifi-gpio`) and stock vendor overlays (`FrameworkResOverlay`, `FrameworkResOverlayExt`, `WifiResOverlay`).
+   - LineageOS 20 (Android 13) has **native** `VNDK 31` (`com.android.vndk.v31.apex`) and **native** Linux `4.19` kernel compatibility.
+
+---
+
+## 2. Stock Firmware Extraction & Hardware Findings
+
+Running [`scripts/inspect_firmware.sh`](scripts/inspect_firmware.sh) unpacked `super.img` non-destructively into `work/unpacked/` (`simg2img` + `lpunpack`) and read partition contents via `debugfs`:
+
+```bash
+bash scripts/inspect_firmware.sh
+```
+
+### Critical Findings Incorporated Into Our Build
+
+1. **Physical Media Player Buttons (`Generic.kl` Remapping)**:
+   Inspecting `system_a/system/usr/keylayout/Generic.kl` revealed that MECHEN remapped three Linux scancodes for the physical playback buttons on the H10:
+   ```text
+   key 100   MEDIA_PLAY_PAUSE   # Standard AOSP: ALT_RIGHT
+   key 103   MEDIA_PREVIOUS     # Standard AOSP: DPAD_UP
+   key 108   MEDIA_NEXT         # Standard AOSP: DPAD_DOWN
+   ```
+   Without this customization, a stock LineageOS/TrebleDroid build would treat the physical Play/Pause, Previous, and Next buttons as keyboard/D-pad keys. Our build script patches `frameworks/base/data/keyboards/Generic.kl` directly to preserve stock button behavior.
+
+2. **Stock `product_a` Framework Overlay Values**:
+   Decoding `product_a/overlay/framework-res__auto_generated_rro_product.apk` revealed critical hardware defaults that would otherwise be lost when replacing `system_a`/`product_a`:
+   - `config_useDevInputEventForAudioJack = true` (needed for MT6357 `accdet` 3.5mm headphone jack plug/unplug events)
+   - `config_showNavigationBar = true` (matches `qemu.hw.mainkeys=0`)
+   - `config_setColorTransformAccelerated = true`
+   - `config_unplugTurnsOnScreen = true`
+   - `config_wifi_tcp_buffers = 1730560,3461120,6922240,524288,1048576,4525824`
+
+3. **Kernel Constraints**:
+   - Because `CONFIG_EROFS_FS` and `CONFIG_F2FS_FS` are disabled in the stock `4.19.191` kernel, `BOARD_SYSTEMIMAGE_FILE_SYSTEM_TYPE := ext4` is explicitly enforced in `device/phh/treble/board-base.mk`.
+   - Because `CONFIG_SECURITY_SELINUX_DEVELOP` is disabled, we extracted `vendor_a`'s `/etc/selinux/vendor_sepolicy.cil` and `plat_pub_versioned.cil` (`plat_sepolicy_vers=31.0`) to run an offline `secilc` policy merge check against our compiled `system.img`.
+
+---
+
+## 3. MECHEN H10 Device Overlay & Customization
+
+We created a dedicated TrebleDroid Runtime Resource Overlay under [`overlay/mechen-h10/`](overlay/mechen-h10/):
+
+- [`overlay/mechen-h10/Android.mk`](overlay/mechen-h10/Android.mk): Defines `treble-overlay-mechen-h10` with `LOCAL_IS_RUNTIME_RESOURCE_OVERLAY := true` and `LOCAL_PRIVATE_PLATFORM_APIS := true` (required to override internal framework `config_*` resources), installed to `/system/product/overlay/treble-overlay-mechen-h10.apk`.
+- [`overlay/mechen-h10/AndroidManifest.xml`](overlay/mechen-h10/AndroidManifest.xml): Static overlay targeting `android`, gated on `ro.product.vendor.device=k62v1_64_bsp` (`priority=785`) so it automatically activates on the MECHEN H10.
+- [`overlay/mechen-h10/res/values/config.xml`](overlay/mechen-h10/res/values/config.xml): Preserves the 3.5mm audio jack dev-input flag, navigation bar, accelerated color transform, unplug wake, and Wi-Fi TCP buffer tuning.
+- [`overlay/mechen-h10/mechen_h10.mk`](overlay/mechen-h10/mechen_h10.mk): Adds `treble-overlay-mechen-h10` to `PRODUCT_PACKAGES` and preserves `qemu.hw.mainkeys=0`, `ro.audio.usb.period_us=16000`, and `persist.sys.fuse.passthrough.enable=true`.
+
+---
+
+## 4. Remote Docker Build Server Setup (`root@192.168.106.9`)
+
+To compile LineageOS 20 cleanly and quickly without overloading the local workstation (30 GiB RAM, Fedora 45), builds run remotely on **`root@192.168.106.9`** (40 CPU cores, 440 GiB RAM, Debian 13 Proxmox VE `7.0.14-30-pve`) inside an **Ubuntu 22.04 LTS Docker container** ([`scripts/Dockerfile`](scripts/Dockerfile)):
+
+- **Persistent Source & Docker Storage (`/mnt/lineage-src`)**: Provisioned on the unused 465.76 GiB `/dev/sda1` LVM PV (`vg-build/lineage-src`, `ext4`, added to `/etc/fstab`). Holds:
+  - `/mnt/lineage-src/docker` (Docker `data-root` via `/etc/docker/daemon.json` so the 37 GiB `pve-root` stays clean)
+  - `/mnt/lineage-src/lineage-20` (persistent shallow `lineage-20.0` source tree, `104 GiB` — no re-downloads on rebuild)
+  - `/mnt/lineage-src/ccache` (persistent `35 GiB` `ccache`)
+  - `/mnt/lineage-src/out-dist` (staged finished `system.img`, `.xz`, checksums, and patch logs)
+- **RAM-Backed Build Output (`/mnt/lineage-out`)**: `140 GiB` `tmpfs` mounted for `OUT_DIR=/out` so all intermediate build artifacts (`102 GiB` peak) compile at RAM speed across 32 cores while leaving ~298 GiB RAM free.
+
+### Host Quirks Encountered & Solved
+1. **Debian 13 (`trixie`) Docker package split**: Installing `docker.io` with `--no-install-recommends` installs `dockerd` without the client CLI; adding `docker-cli` explicitly resolved it.
+2. **Proxmox VE Linux 7.0 AppArmor + Ubuntu 22.04 glibc**: Default `docker-default` AppArmor profile blocked `pthread_create()` inside Ubuntu 22.04 containers (`curl: (6) getaddrinfo() thread failed to start`). Solved cleanly by fetching `repo` in the build context on the host (`COPY repo`) and passing `--security-opt apparmor=unconfined --security-opt seccomp=unconfined --ulimit nofile=65536:65536` to `docker run`.
+
+Provisioning command:
+```bash
+bash scripts/setup_remote_docker.sh
+```
+
+---
+
+## 5. Source Sync, Patching & Compilation Log
+
+All remote build orchestration lives in [`scripts/remote_build_lineage20.sh`](scripts/remote_build_lineage20.sh):
+
+### Source Sync
+- `repo init -u https://github.com/LineageOS/android.git -b lineage-20.0 --git-lfs --depth=1`
+- Cloned `AndyCGYan/lineage_build_unified` (`-b lineage-20-td`) and `AndyCGYan/lineage_patches_unified` (`-b lineage-20-td`)
+- Copied `lineage_build_unified/local_manifests_treble/*.xml` into `.repo/local_manifests/`
+- Synced with `repo sync -c --force-sync --optimized-fetch --no-tags --no-clone-bundle --prune -j16` (**104 GiB** total on `/mnt/lineage-src/lineage-20`)
+
+### Patches Applied
+1. `patches_treble_prerequisite` (5 patches across `frameworks/base`, `frameworks/native`, `packages/modules/Bluetooth`) — applied cleanly.
+2. `patches_treble_td` (all TrebleDroid patches across 21 repositories including `bionic`, `build/make`, `external/selinux`, `frameworks/av`, `frameworks/base`, `system/core`, `system/netd`, `system/vold`, etc.) — applied cleanly.
+3. `patches_platform` (LineageOS platform patches across 7 repositories) — applied cleanly.
+4. `patches_treble` (`build/make`, `device/phh/treble`, `packages/apps/Settings`, `system/core`, `vendor/lineage`) — applied cleanly.
+   - *Note*: `patches_treble/treble_app/0001-Remove-Securize-2-2.patch` conflicted against upstream `treble_app` and was intentionally skipped because we ship the prebuilt `vendor/hardware_overlay/TrebleApp/app.apk` rather than rebuilding `treble_app` with Gradle.
+5. **MECHEN H10 customizations**:
+   - Remapped `frameworks/base/data/keyboards/Generic.kl` keys `100`/`103`/`108` to `MEDIA_PLAY_PAUSE`/`MEDIA_PREVIOUS`/`MEDIA_NEXT`.
+   - Injected `overlay/mechen-h10/` into `vendor/hardware_overlay/Mechen/H10/`, registered `mechen_h10.mk` in `device/phh/treble/base.mk`, enforced `BOARD_SYSTEMIMAGE_FILE_SYSTEM_TYPE := ext4` in `device/phh/treble/board-base.mk`, and ran `device/phh/treble/generate.sh lineage`.
+   - **Critical SELinux vendor compatibility fix (caught by offline `secilc` check!)**: Commented out `genfscon fuseblk / u:object_r:vfat:s0` in `device/lineage/sepolicy/common/private/genfs_contexts`, which conflicted with stock MediaTek `vendor_a/etc/selinux/vendor_sepolicy.cil`'s `(genfscon fuseblk / (u object_r fuseblk ((s0) (s0))))`.
+   - **Critical `init` `security_setenforce` fix (caught via live `expdb` dump!)**: Patched `system/core/init/selinux.cpp:729` to log `PLOG(ERROR)` instead of `PLOG(FATAL)` when `security_setenforce()` returns `EINVAL`. The stock MECHEN H10 `4.19.191` kernel (`# CONFIG_SECURITY_SELINUX_DEVELOP is not set`) boots permissive and rejects writes to `/sys/fs/selinux/enforce` with `-EINVAL`; without this patch, LineageOS `init` aborts with `InitFatalReboot: signal 6` immediately after loading the SELinux policy.
+
+### Compilation Results
+- **Target**: `lunch lineage_arm64_bvN-userdebug` (`LINEAGE_VERSION=20.0-20261129-UNOFFICIAL-arm64_bvN`, `BUILD_ID=TQ3A.230901.001`, `PLATFORM_VERSION=13`, `WITH_ADB_INSECURE=true`)
+- **Initial full build**: `161,947 / 161,947` ninja targets in **1h 41m 32s** (`-j32`, peak `tmpfs` usage `102 / 140 GiB`, `298 GiB` RAM free)
+- **Incremental rebuild #1 (`genfscon fuseblk` SELinux fix)**: `1,054 / 1,054` targets in **1m 54s** (`28s` `rsync` delta sync)
+- **Incremental rebuild #2 (`init/selinux.cpp` `security_setenforce` fix)**: `42 / 42` targets in **1m 37s** (`25s` `rsync` delta sync)
+
+---
+
+## 6. Packaging & Offline Verification Results
+
+Packaging ([`scripts/package_images.sh`](scripts/package_images.sh)) produced four flashable outputs in `dist/` (note `super_lineage20.img` omits `product_a`/`product_b` because LineageOS 20 GSI symlinks `/product -> /system/product`):
+
+| Artifact | Size | SHA-256 | Purpose |
+| :--- | :--- | :--- | :--- |
+| `dist/lineage-20.0-mechen-h10-arm64-bvN.img` | `2.2 GiB` (`2,264,313,856 B`) | `fa57e559e8518ee211d90c9b5a4fdddd344bf395346383648504b27227e6c027` | Raw `ext4` LineageOS 20 system image |
+| `dist/lineage-20.0-mechen-h10-arm64-bvN.img.xz` | `772 MiB` | *(decompresses to above)* | Compressed archive of the system image |
+| `dist/vbmeta_disabled.img` | `4.0 KiB` | `f2f8e86ff804ec03806e03a73b9f0a56ce01256b76b5e7fc24d5b5a410db0c09` | AVB 2.0 `vbmeta` with `Flags: 3` (verification + dm-verity disabled) |
+| `dist/vbmeta_system_disabled.img` | `4.0 KiB` | `f2f8e86ff804ec03806e03a73b9f0a56ce01256b76b5e7fc24d5b5a410db0c09` | AVB 2.0 `vbmeta_system` with `Flags: 3` |
+| `dist/super_lineage20.img` | `2.5 GiB` | `3e4c27c5d00966ee99204a6865c5376544c7a4e7c1405d52f45ab6a56a72ea0c` | Repacked sparse `super.img` (stock `vendor_a` + LineageOS 20 `system_a`) for bootloader `fastboot` / SP Flash Tool |
+
+### Automated Offline Verification (`scripts/verify_images.sh`) — 6/6 PASSED
+
+| Check | Tool(s) | Result |
+| :--- | :--- | :--- |
+| **1. Filesystem & `ext4` Integrity** | `file`, `e2fsck -fn` | **PASS** — Journal-less `ext4` with extents (`7948/8160` files, `0` errors) |
+| **2. System Contents, VNDK 31, Overlay & Media Keys** | `debugfs` | **PASS** — Android `13` (`SDK 33`), `LINEAGE_VERSION=20.0-20261129-UNOFFICIAL-arm64_bvN`, Vanilla (no GApps), `com.android.vndk.v31` apex present, `/system/product/overlay/treble-overlay-mechen-h10.apk` present, `Generic.kl` keys `100`/`103`/`108` mapped to `MEDIA_PLAY_PAUSE`/`MEDIA_PREVIOUS`/`MEDIA_NEXT`, `qemu.hw.mainkeys=0`, `ro.audio.usb.period_us=16000` |
+| **3. Dynamic Partition Budget** | `stat` | **PASS** — `system_a` (`2,264,313,856 B`) + `vendor_a` (`368,828,416 B`) = `2,633,142,272 B` <= `4,974,444,544 B` (`2,232 MiB` free headroom) |
+| **4. AVB Metadata** | `avbtool info_image` | **PASS** — `Algorithm: NONE`, `Flags: 3`, `4096 B` padded |
+| **5. Repacked `super_lineage20.img` Geometry** | `simg2img`, `lpdump` | **PASS** — Exact stock geometry (`Size: 4976541696`, `virtual_ab_device`, `slot_count: 3`, `main_a`/`main_b` `4974444544`, `system_a` + `vendor_a`) |
+| **6. Merged SELinux Policy (`31.0`)** | Built TrebleDroid `secilc` | **PASS** — Compiled `plat_sepolicy.cil` + `31.0.cil` + `31.0.compat.cil` + `system_ext_sepolicy.cil` + stock `vendor_a`'s `plat_pub_versioned.cil` + `vendor_sepolicy.cil` into `1018 KiB` `merged_sepolicy` with **0 errors** |
+
+---
+
+## 7. Flashing, Real-World Quirks & Live Hardware Results
+
+### Discovered MECHEN H10 Flashing Quirks (Important!)
+1. **Stock `fastbootd` does NOT enumerate over USB**: Running `adb reboot fastboot` boots the device into the `fastbootd` UI, but the recovery USB gadget does not enumerate on Linux (`lsusb` shows nothing, even after replugging).
+   - **Workaround**: From the `fastbootd` menu on-screen, select **Reboot to bootloader** (using Volume keys + Power) to enter LK bootloader `fastboot` mode (`0e8d:201c`), where USB works reliably (`unlocked: yes`, `current-slot: a`, `partition-size:super: 0x128a00000`). Flash the repacked `dist/super_lineage20.img` directly from bootloader `fastboot`!
+2. **Stock Recovery has no "Reboot to bootloader" option & hardware boot-menu combos don't trigger from recovery**: Stock recovery only offers *Factory reset* and *Reboot*.
+   - **Unbrick / BROM access via `mtkclient`**: Confirmed that the MECHEN H10 MT6765 SoC is completely unprotected (`SBC=False`, `SLA=False`, `DAA=False`, `HW code=0x766`). Installing `mtkclient` (`V2.1.4`) + `52-mtk.rules` and passing `--preloader R04A_62_3_32_4inch_M404_M_20250711/preloader_k62v1_64_bsp.bin` provides full read/write/diagnostic access (including dumping `expdb` kernel/init crash logs!).
+3. **Do NOT pass `--disable-verity --disable-verification` when flashing `dist/vbmeta_disabled.img`**: Because `dist/vbmeta_disabled.img` already has `AVB0` `Flags: 3` baked in, passing `--disable-verity` triggers `fastboot: error: Failed to find AVB_MAGIC at offset: 0` on Fedora's `fastboot`. Flash directly with plain `fastboot flash vbmeta_a dist/vbmeta_disabled.img`.
+4. **Offline charge after `mtkclient reset`**: Because `para` has `off-mode-charge=1`, resetting out of BROM while USB is connected enters the charging screen until you press and hold **Power** to boot Android.
+
+### Bootloop Diagnosis & Fix (Live Bring-Up Log)
+On the first flash (before the `init/selinux.cpp` fix), the device showed *Orange State* → MECHEN splash, rebooted twice, and entered stock recovery. Dumping `expdb` via `mtkclient` revealed the exact cause immediately:
+```text
+init: [libfs_mgr]Created logical partition system_a on device /dev/block/dm-0
+init: [libfs_mgr]Created logical partition vendor_a on device /dev/block/dm-1
+EXT4-fs (dm-0): mounted filesystem without journal.
+EXT4-fs (dm-1): mounted filesystem without journal.
+init: Loading SELinux policy
+audit: type=1403 ... lsm=selinux res=1
+selinux: SELinux: Loaded file_contexts
+init: security_setenforce(true) failed: Invalid argument
+init: InitFatalReboot: signal 6
+```
+Patching `system/core/init/selinux.cpp:729` (`PLOG(FATAL)` → `PLOG(ERROR)`), rebuilding incrementally (`1m 37s`), and flashing the raw `super_lineage20.raw.img` via `mtkclient` (`w super`) booted straight to the LineageOS 20 animation and Setup Wizard (`sys.boot_completed=1`) on the very next boot!
+
+### Step 7.1: Critical Pre-Flash Backup (Recommended Before Modifying Stock)
+Back up device-unique MediaTek partitions (not included in the stock firmware package):
+```bash
+mtk.py r nvram,nvdata,nvcfg,protect1,protect2,proinfo,seccfg,para backup_unique/ \
+  --preloader R04A_62_3_32_4inch_M404_M_20250711/preloader_k62v1_64_bsp.bin
+```
+
+### Step 7.2: Flashing Method 1 — Bootloader `fastboot` (Verified Working)
+1. Boot into bootloader `fastboot` (`adb reboot bootloader`, or if in `fastbootd`, choose **Reboot to bootloader** on-screen; verify `0e8d:201c` in `fastboot devices`).
+2. Flash AVB-disabled `vbmeta`, repacked `super_lineage20.img`, and clean userdata/metadata:
+   ```bash
+   fastboot flash vbmeta_a dist/vbmeta_disabled.img
+   fastboot flash vbmeta_system_a dist/vbmeta_system_disabled.img
+   fastboot flash super dist/super_lineage20.img
+   fastboot flash userdata R04A_62_3_32_4inch_M404_M_20250711/userdata.img
+   fastboot erase md_udc
+   fastboot erase metadata
+   fastboot reboot
+   ```
+
+### Step 7.3: Flashing Method 2 — `mtkclient` BROM/Preloader Mode (Verified Working)
+Useful if `fastboot` is unreachable or for unbricking:
+1. Convert `dist/super_lineage20.img` to raw (truncated cleanly past `vendor_a` at `2,635,055,104` bytes so `mtkclient` writes raw bytes cleanly without trailing zeros):
+   ```bash
+   simg2img dist/super_lineage20.img work/super_lineage20.raw.img
+   truncate -s 2635055104 work/super_lineage20.raw.img
+   ```
+2. Flash via `mtkclient` (with `52-mtk.rules` installed in `/etc/udev/rules.d/`):
+   ```bash
+   mtk.py w vbmeta_a dist/vbmeta_disabled.img --preloader R04A_62_3_32_4inch_M404_M_20250711/preloader_k62v1_64_bsp.bin
+   mtk.py w vbmeta_system_a dist/vbmeta_system_disabled.img --preloader R04A_62_3_32_4inch_M404_M_20250711/preloader_k62v1_64_bsp.bin
+   mtk.py w super work/super_lineage20.raw.img --preloader R04A_62_3_32_4inch_M404_M_20250711/preloader_k62v1_64_bsp.bin
+   mtk.py reset
+   ```
+   Then hold **Power** to boot out of offline charging mode.
+
+### Step 7.4: Live Hardware Verification Results (MECHEN H10 on LineageOS 20)
+
+Verified live on the connected MECHEN H10 running `LINEAGE_VERSION=20.0-20261129-UNOFFICIAL-arm64_bvN`:
+
+| Subsystem | Status | Observed Live Verification Details |
+| :--- | :--- | :--- |
+| **Boot & Stability** | **WORKING** | `sys.boot_completed=1`, `0` crashes in `logcat -b crash` |
+| **Display & Touch** | **WORKING** | `480x800 @ 210 dpi`, `mtk-tpd` multi-touch, `leds-mt65xx` brightness (`0–255`), software nav bar active |
+| **MECHEN H10 RRO Overlay** | **WORKING** | `me.phh.treble.overlay.mechen.h10` is `STATE_ENABLED` (`4/4` bools mapped into `framework-res.apk`; harmless idmap warning on deprecated `config_wifi_tcp_buffers`) |
+| **Speaker & 3.5mm Audio** | **WORKING** | MTK Audio HAL (`AUDIO_FORMAT_PCM_32_BIT` @ `48 kHz`), `mt63xx-accdet Headset` 3.5mm jack plug/unplug detection works |
+| **Physical DAP Buttons** | **WORKING** | `mtk-kpd` (`KEY_RIGHTALT`/`KEY_UP`/`KEY_DOWN` -> `MEDIA_PLAY_PAUSE`/`MEDIA_PREVIOUS`/`MEDIA_NEXT` via patched `Generic.kl`), Volume Up/Down, Power |
+| **Wi-Fi** | **WORKING** | `wlan0` UP, connects cleanly |
+| **Bluetooth** | **WORKING** | `state: ON`, `0` crashes, pairing & audio working |
+| **Battery & Charging** | **WORKING** | `eta696x`/`mt6357` reporting level, voltage (`4179 mV`), temperature, USB/AC charging |
+| **Sensors** | **WORKING** | Accelerometer, Light, Proximity all active (`dumpsys sensorservice`) |
+| **USB / ADB / MTP / SD** | **WORKING** | ADB (`0e8d:201c`), MTP, SD card all working |
+
+### Step 7.5: Rolling Back to Official Stock Firmware
+To return 100% to stock firmware at any time:
+- **Via bootloader `fastboot`**:
+  ```bash
+  fastboot flash vbmeta_a R04A_62_3_32_4inch_M404_M_20250711/vbmeta.img
+  fastboot flash vbmeta_system_a R04A_62_3_32_4inch_M404_M_20250711/vbmeta_system.img
+  fastboot flash super R04A_62_3_32_4inch_M404_M_20250711/super.img
+  fastboot flash userdata R04A_62_3_32_4inch_M404_M_20250711/userdata.img
+  fastboot erase md_udc
+  fastboot erase metadata
+  fastboot reboot
+  ```
+- **Via `mtkclient` / SP Flash Tool (unbrick)**:
+  Flash stock `vbmeta.img`, `vbmeta_system.img`, unsparsed stock `super.img` (`simg2img`), and stock `userdata.img` (never use *Format All* in SP Flash Tool).

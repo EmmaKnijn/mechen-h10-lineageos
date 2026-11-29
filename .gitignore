@@ -1,0 +1,13 @@
+# Official stock firmware package (3.5 GiB)
+R04A_62_3_32_4inch_M404_M_20250711/
+
+# Temporary unpacked stock partitions & analysis scratch
+work/
+hwparam.json
+logs/
+
+# Built flashable LineageOS images (keep checksums if desired)
+dist/*.img
+dist/*.img.xz
+dist/*.bin
+dist/*.sha256
