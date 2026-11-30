@@ -264,3 +264,74 @@ To return 100% to stock firmware at any time:
   ```
 - **Via `mtkclient` / SP Flash Tool (unbrick)**:
   Flash stock `vbmeta.img`, `vbmeta_system.img`, unsparsed stock `super.img` (`simg2img`), and stock `userdata.img` (never use *Format All* in SP Flash Tool).
+
+---
+
+## 8. LineageOS 21 (Android 14 / `lineage-21-td`) Upgrade & Verification
+
+On branch `lineage-21`, the build pipeline was upgraded to **LineageOS 21.0 (Android 14 / API 34, `AP2A.240905.003`)** using `AndyCGYan/lineage_build_unified` and `lineage_patches_unified` (`lineage-21-td`) while retaining full compatibility with the stock Android 12 (`VNDK 31`) `vendor_a` and ARM64 Linux `4.19.191` kernel.
+
+### Step 8.1: Pre-Build Porting & Pipeline Changes
+- **`overlay/mechen-h10/res/values/config.xml`**: Removed deprecated `config_wifi_tcp_buffers` (eliminated the harmless `idmap` warning seen on LineageOS 20).
+- **`overlay/mechen-h10/mechen_h10.mk`**: Added `ro.dalvik.vm.enable_uffd_gc=false` alongside `ro.audio.usb.period_us=16000` (ART on Linux 4.19 without `CONFIG_USERFAULTFD` also handles fallback gracefully).
+- **`scripts/remote_build_lineage21.sh`**:
+  - Syncs `LineageOS/android.git -b lineage-21.0 --depth=1` into `/mnt/lineage-src/lineage-21` (`123 GiB`, alongside the intact `104 GiB` `lineage-20` tree).
+  - Adds a retry loop with cooldown and lower concurrency (`-j2`/`-j1`) to handle anonymous GitHub rate limits (`git requires authentication` / `expected flush after ref listing`) cleanly without manual intervention.
+  - Applies `lineage-21-td` patches (`patches_platform`, `patches_treble`, `patches_treble_td`, `patches_platform_personal`, `patches_treble_personal`, skipping `treble_app` as prebuilt `app.apk` is used) with **0 conflicts**.
+  - Re-applies all MECHEN H10 device fixes (`Generic.kl` keys `100`/`103`/`108`, `genfscon fuseblk` removal, `system/core/init/selinux.cpp` `PLOG(FATAL)` → `PLOG(ERROR)`, `BOARD_SYSTEMIMAGE_FILE_SYSTEM_TYPE := ext4`, and `overlay/mechen-h10/`).
+  - Sources `vendor/lineage/vars/aosp_target_release` (`ap2a`) to launch `lineage_arm64_bvN-ap2a-userdebug` (`WITH_ADB_INSECURE=true`).
+- **`scripts/setup_remote_docker.sh`, `scripts/package_images.sh`, `scripts/verify_images.sh`**: Parameterized for LineageOS 21 (`LINEAGE_VER=21.0`, `ANDROID_REL=14`, `ANDROID_SDK=34`, `super_lineage21.img`, `160G` RAM `tmpfs` at `/mnt/lineage-out`).
+
+### Step 8.2: Compilation, Live Bug Discovery & Android 14 Bluetooth Fix
+1. **Initial Full Build**:
+   - Compiled `lineage_arm64_bvN-ap2a-userdebug` (`179,030/179,030` targets) in `2h 14m 30s` on `root@192.168.106.9`, producing a `2.3 GiB` ext4 image (`2,458,247,168 B`).
+   - Passed all 6/6 offline checks and booted directly to `sys.boot_completed=1` on the first flash.
+2. **Bluetooth Crash Diagnosed Live (`controller.cc:454`)**:
+   - Live `logcat -b crash` on the initial Android 14 boot caught a single crash in `com.android.bluetooth`:
+     ```text
+     Abort message: 'assertion 'was_validated_' failed'
+     Controller::impl::read_default_erroneous_data_reporting_handler(CommandCompleteView view)
+     packages/modules/Bluetooth/system/gd/hci/controller.cc:454
+     ```
+   - Root cause: On MediaTek's `connac1x` BT controller, `read_default_erroneous_data_reporting_handler()` calls `view.GetCommandOpCode()` inside `ASSERT(...)` without first calling `view.IsValid()`, triggering PacketView's `was_validated_` assertion.
+   - **Fix** (integrated into `scripts/remote_build_lineage21.sh`):
+     ```cpp
+     if (!view.IsValid()) { LOG_ERROR("invalid command complete view"); return; }
+     ASSERT(view.GetCommandOpCode() == OpCode::READ_DEFAULT_ERRONEOUS_DATA_REPORTING);
+     ```
+3. **Incremental Rebuild**:
+   - Rebuilt `systemimage` incrementally (~9 minutes) into `LINEAGE_VERSION=21.0-20261130-UNOFFICIAL-arm64_bvN` (`AP2A.240905.003`), transferred via `xz -T0 -3` + `rsync`, and repacked `dist/super_lineage21.img`.
+
+### Step 8.3: Final Release Artifacts & 6/6 Offline Verification (`dist/SHA256SUMS`)
+```text
+68e4757f5da7da3b45f7d1d28e9f3314968e414b9d5d1f95e7cb7cb7d5b26b1f  lineage-21.0-mechen-h10-arm64-bvN.img
+f2f8e86ff804ec03806e03a73b9f0a56ce01256b76b5e7fc24d5b5a410db0c09  vbmeta_disabled.img
+f2f8e86ff804ec03806e03a73b9f0a56ce01256b76b5e7fc24d5b5a410db0c09  vbmeta_system_disabled.img
+04cc33d9a3533bb2c6bdfd720ab13a5983dea46d6a432c89e8fa4da20ccea282  super_lineage21.img
+```
+
+| Check | Result | Details |
+| :--- | :---: | :--- |
+| 1. `e2fsck -fn` | **PASS** | Valid ext4 (`8,232/8,512` files, `582,457/590,667` blocks), `0` errors |
+| 2. `debugfs` inspection | **PASS** | `SDK=34`, `RELEASE=14`, `21.0-20261130-UNOFFICIAL-arm64_bvN`, VNDK v31 apex, `treble-overlay-mechen-h10.apk`, `Generic.kl` keys `100/103/108` |
+| 3. `super` budget | **PASS** | `system_a` (`2,458,247,168 B`) + `vendor_a` (`368,828,416 B`) = `2,827,075,584 B` (`2,047 MiB` headroom) |
+| 4. `avbtool info_image` | **PASS** | `Flags: 3` (AVB verification + dm-verity disabled) |
+| 5. `simg2img` + `lpdump` | **PASS** | `Metadata 10.2`, `virtual_ab_device`, 3 slots, `main_a`/`main_b` `4,974,444,544 B`, `system_a` + `vendor_a` only |
+| 6. Android 14 `secilc` merge | **PASS** | Compiled `1.1M` `merged_sepolicy` against stock `vendor_a` (`31.0`) with **0 errors** |
+
+### Step 8.4: Live Hardware Verification (`lineage-21.0`)
+Flashed via LK bootloader `fastboot` (`vbmeta_a`, `vbmeta_system_a`, `super` in `105.1s`, clean `userdata.img`, `erase md_udc`, `erase metadata`, `reboot`).
+> **Timing Quirk**: First boot of Android 14 on fresh `userdata` takes ~**2m 51s** (`171s`) from Preloader disconnect before USB ADB (`0e8d:201c`) enumerates.
+
+| Subsystem | Status | Live Verification Notes |
+| :--- | :---: | :--- |
+| **OS & Stability** | **WORKING** | `sys.boot_completed=1`, Android `14` (`SDK 34`), `21.0-20261130-UNOFFICIAL-arm64_bvN`, **`0` crashes** in `logcat -b crash` |
+| **Display & Overlay** | **WORKING** | `480×800 @ 210 dpi`, `me.phh.treble.overlay.mechen.h10` `STATE_ENABLED`, **`0` `idmap` warnings** |
+| **Bluetooth** | **WORKING** | `enabled: true`, `state: ON` (`00:00:46:00:00:01`), toggle `disable`/`enable` tested, **`Bluetooth crashed 0 times`** |
+| **Wi-Fi (2.4 & 5 GHz)** | **WORKING** | `wlan0` UP, live scan returned both `2.4 GHz` (`2412`/`2437 MHz`) and `5 GHz` (`5260`/`5745 MHz`) APs |
+| **Audio HAL & Jack** | **WORKING** | MTK `audio@7.0`, `48000 Hz`, `AUDIO_FORMAT_PCM_32_BIT`, 2ch, `mt63xx-accdet Headset` present |
+| **Input & DAP Keys** | **WORKING** | `mtk-kpd`, `mtk-pmic-keys`, `mtk-tpd`, `Generic.kl` keys `100` (`MEDIA_PLAY_PAUSE`), `103` (`MEDIA_PREVIOUS`), `108` (`MEDIA_NEXT`) |
+| **eBPF & Networking** | **WORKING** | `/sys/fs/bpf` populated cleanly (`loader/`, `map_gpuMem_*`, `map_timeInState_*`) |
+| **Battery & Backlight** | **WORKING** | `100%`, `4186 mV`, `24.8°C`, AC/USB charging, `lcd-backlight` (`14/255`) |
+| **Sensors** | **WORKING** | MTK `ACCELEROMETER`, `LIGHT`, `PROXIMITY` active (`dumpsys sensorservice`) |
+| **Storage & SELinux** | **WORKING** | Kernel `4.19.191`, `Permissive`, `/data` mounted cleanly (`2.3G` free) |

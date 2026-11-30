@@ -5,15 +5,19 @@ REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 DIST_DIR="${REPO_ROOT}/dist"
 WORK_DIR="${REPO_ROOT}/work"
 VERIFY_DIR="${WORK_DIR}/verify"
-SYS_IMG="${DIST_DIR}/lineage-20.0-mechen-h10-arm64-bvN.img"
+LINEAGE_VER="${LINEAGE_VER:-21.0}"
+LINEAGE_MAJOR="${LINEAGE_VER%%.*}"
+ANDROID_REL="${ANDROID_REL:-14}"
+ANDROID_SDK="${ANDROID_SDK:-34}"
+SYS_IMG="${DIST_DIR}/lineage-${LINEAGE_VER}-mechen-h10-arm64-bvN.img"
 VBMETA_IMG="${DIST_DIR}/vbmeta_disabled.img"
-SUPER_IMG="${DIST_DIR}/super_lineage20.img"
+SUPER_IMG="${DIST_DIR}/super_lineage${LINEAGE_MAJOR}.img"
 VENDOR_SELINUX="${WORK_DIR}/extracted/vendor_selinux"
 
 mkdir -p "${VERIFY_DIR}"
 
 echo "=========================================="
-echo " MECHEN H10 LineageOS 20 Offline Verification"
+echo " MECHEN H10 LineageOS ${LINEAGE_VER} Offline Verification"
 echo "=========================================="
 
 echo "[1/6] Checking filesystem type & ext4 integrity (kernel 4.19.191 is ext4-only)..."
@@ -30,9 +34,9 @@ echo "[2/6] Inspecting system properties, VNDK 31 apex, keylayout, and MECHEN H1
 debugfs -R "cat /system/build.prop" "${SYS_IMG}" > "${VERIFY_DIR}/built_system_build.prop" 2>/dev/null
 grep -E '^(ro\.build\.version\.release|ro\.build\.version\.sdk|ro\.lineage\.version|ro\.system\.product\.cpu\.abilist|ro\.product\.system\.|qemu\.hw\.mainkeys|ro\.audio\.usb\.period_us)' "${VERIFY_DIR}/built_system_build.prop" || true
 
-# Verify Android 13 & LineageOS 20
-grep -q '^ro\.build\.version\.release=13$' "${VERIFY_DIR}/built_system_build.prop"
-grep -q '^ro\.build\.version\.sdk=33$' "${VERIFY_DIR}/built_system_build.prop"
+# Verify Android release & SDK level
+grep -q "^ro\.build\.version\.release=${ANDROID_REL}$" "${VERIFY_DIR}/built_system_build.prop"
+grep -q "^ro\.build\.version\.sdk=${ANDROID_SDK}$" "${VERIFY_DIR}/built_system_build.prop"
 
 # Verify Vanilla (no Google Play Services)
 if debugfs -R "ls /system/product/priv-app" "${SYS_IMG}" 2>/dev/null | grep -qi 'PrebuiltGmsCore'; then
@@ -66,7 +70,7 @@ debugfs -R "cat /system/usr/keylayout/Generic.kl" "${SYS_IMG}" 2>/dev/null | gre
 grep -q 'MEDIA_PLAY_PAUSE' "${VERIFY_DIR}/generic_kl_check.txt"
 grep -q 'MEDIA_PREVIOUS' "${VERIFY_DIR}/generic_kl_check.txt"
 grep -q 'MEDIA_NEXT' "${VERIFY_DIR}/generic_kl_check.txt"
-echo "PASS [2/6]: Android 13 / LineageOS 20 Vanilla, VNDK 31, MECHEN H10 overlay, and media keys verified."
+echo "PASS [2/6]: Android ${ANDROID_REL} / LineageOS ${LINEAGE_VER} Vanilla, VNDK 31, MECHEN H10 overlay, and media keys verified."
 
 echo "[3/6] Checking super partition size budget..."
 SYS_SIZE="$(stat -c %s "${SYS_IMG}")"
@@ -81,14 +85,14 @@ avbtool info_image --image "${VBMETA_IMG}" | tee "${VERIFY_DIR}/avb_vbmeta_disab
 grep -qE '^Flags:\s+3' "${VERIFY_DIR}/avb_vbmeta_disabled.txt"
 echo "PASS [4/6]: vbmeta_disabled.img has AVB verification + dm-verity disabled (Flags=3)."
 
-echo "[5/6] Verifying repacked sparse super_lineage20.img via simg2img + lpdump..."
-simg2img "${SUPER_IMG}" "${VERIFY_DIR}/super_lineage20.raw.img"
-lpdump "${VERIFY_DIR}/super_lineage20.raw.img" | tee "${VERIFY_DIR}/lpdump_lineage20.txt"
-rm -f "${VERIFY_DIR}/super_lineage20.raw.img"
-grep -q 'Size: 4976541696 bytes' "${VERIFY_DIR}/lpdump_lineage20.txt"
-grep -q 'Name: system_a' "${VERIFY_DIR}/lpdump_lineage20.txt"
-grep -q 'Name: vendor_a' "${VERIFY_DIR}/lpdump_lineage20.txt"
-echo "PASS [5/6]: Repacked super_lineage20.img matches stock geometry."
+echo "[5/6] Verifying repacked sparse super_lineage${LINEAGE_MAJOR}.img via simg2img + lpdump..."
+simg2img "${SUPER_IMG}" "${VERIFY_DIR}/super_lineage${LINEAGE_MAJOR}.raw.img"
+lpdump "${VERIFY_DIR}/super_lineage${LINEAGE_MAJOR}.raw.img" | tee "${VERIFY_DIR}/lpdump_lineage${LINEAGE_MAJOR}.txt"
+rm -f "${VERIFY_DIR}/super_lineage${LINEAGE_MAJOR}.raw.img"
+grep -q 'Size: 4976541696 bytes' "${VERIFY_DIR}/lpdump_lineage${LINEAGE_MAJOR}.txt"
+grep -q 'Name: system_a' "${VERIFY_DIR}/lpdump_lineage${LINEAGE_MAJOR}.txt"
+grep -q 'Name: vendor_a' "${VERIFY_DIR}/lpdump_lineage${LINEAGE_MAJOR}.txt"
+echo "PASS [5/6]: Repacked super_lineage${LINEAGE_MAJOR}.img matches stock geometry."
 
 echo "[6/6] Running SELinux policy merge check (secilc) against stock vendor_a (plat_sepolicy_vers=31.0)..."
 rm -rf "${VERIFY_DIR}/selinux"

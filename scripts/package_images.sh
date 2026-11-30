@@ -5,7 +5,10 @@ REMOTE_HOST="${REMOTE_HOST:-root@192.168.106.9}"
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 DIST_DIR="${REPO_ROOT}/dist"
 UNPACK_DIR="${REPO_ROOT}/work/unpacked"
-SYS_NAME="lineage-20.0-mechen-h10-arm64-bvN.img"
+LINEAGE_VER="${LINEAGE_VER:-21.0}"
+LINEAGE_MAJOR="${LINEAGE_VER%%.*}"
+SYS_NAME="lineage-${LINEAGE_VER}-mechen-h10-arm64-bvN.img"
+SUPER_NAME="super_lineage${LINEAGE_MAJOR}.img"
 
 mkdir -p "${DIST_DIR}"
 
@@ -32,7 +35,7 @@ avbtool make_vbmeta_image \
     --padding_size 4096 \
     --output "${DIST_DIR}/vbmeta_system_disabled.img"
 
-echo "=== [3/4] Repacking sparse super_lineage20.img (stock vendor_a + LineageOS 20 system_a) ==="
+echo "=== [3/4] Repacking sparse ${SUPER_NAME} (stock vendor_a + LineageOS ${LINEAGE_VER} system_a) ==="
 if [[ ! -f "${UNPACK_DIR}/vendor_a.img" ]]; then
     echo "ERROR: ${UNPACK_DIR}/vendor_a.img missing; run scripts/inspect_firmware.sh first." >&2
     exit 1
@@ -70,7 +73,7 @@ lpmake \
     --partition "system_b:readonly:0:main_b" \
     --partition "vendor_b:readonly:0:main_b" \
     --sparse \
-    --output "${DIST_DIR}/super_lineage20.img"
+    --output "${DIST_DIR}/${SUPER_NAME}"
 
 echo "=== [4/4] Writing dist/SHA256SUMS ==="
 (
@@ -79,7 +82,7 @@ echo "=== [4/4] Writing dist/SHA256SUMS ==="
         "${SYS_NAME}" \
         vbmeta_disabled.img \
         vbmeta_system_disabled.img \
-        super_lineage20.img \
+        "${SUPER_NAME}" \
         > SHA256SUMS
     cat SHA256SUMS
 )

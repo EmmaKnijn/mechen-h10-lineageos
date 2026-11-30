@@ -30,13 +30,15 @@ if ! grep -q '/mnt/lineage-src' /etc/fstab; then
     echo '/dev/vg-build/lineage-src /mnt/lineage-src ext4 defaults,noatime 0 2' >> /etc/fstab
 fi
 
-# Mount 140 GiB RAM tmpfs for build out/
+# Mount 160 GiB RAM tmpfs for build out/
 if ! mountpoint -q /mnt/lineage-out; then
-    mount -t tmpfs -o size=140G,mode=0777 tmpfs /mnt/lineage-out
+    mount -t tmpfs -o size=160G,mode=0777 tmpfs /mnt/lineage-out
+else
+    mount -o remount,size=160G /mnt/lineage-out
 fi
 
-mkdir -p /mnt/lineage-src/docker /mnt/lineage-src/lineage-20 /mnt/lineage-src/ccache /mnt/lineage-src/m404-config /mnt/lineage-src/out-dist
-chown -R 1000:1000 /mnt/lineage-src/lineage-20 /mnt/lineage-src/ccache /mnt/lineage-src/out-dist /mnt/lineage-out
+mkdir -p /mnt/lineage-src/docker /mnt/lineage-src/lineage-20 /mnt/lineage-src/lineage-21 /mnt/lineage-src/ccache /mnt/lineage-src/m404-config /mnt/lineage-src/out-dist
+chown -R 1000:1000 /mnt/lineage-src/lineage-20 /mnt/lineage-src/lineage-21 /mnt/lineage-src/ccache /mnt/lineage-src/out-dist /mnt/lineage-out
 
 echo "=== [2/4] Installing and starting Docker on ${HOSTNAME} ==="
 # Point Docker data-root onto /mnt/lineage-src/docker so 16G pve-root stays clean
@@ -62,6 +64,7 @@ echo "=== [3/4] Syncing Dockerfile, scripts, and MECHEN H10 overlay to ${REMOTE_
 rsync -avz --delete \
     "${REPO_ROOT}/scripts/Dockerfile" \
     "${REPO_ROOT}/scripts/remote_build_lineage20.sh" \
+    "${REPO_ROOT}/scripts/remote_build_lineage21.sh" \
     "${REPO_ROOT}/overlay" \
     "${REMOTE_HOST}:/mnt/lineage-src/m404-config/"
 

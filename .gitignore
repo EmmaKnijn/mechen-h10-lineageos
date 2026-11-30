@@ -11,3 +11,4 @@ dist/*.img
 dist/*.img.xz
 dist/*.bin
 dist/*.sha256
+dist.zip
