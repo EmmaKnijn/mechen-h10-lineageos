@@ -61,14 +61,14 @@ bash scripts/inspect_firmware.sh
 
 ### Critical Findings Incorporated Into Our Build
 
-1. **Physical Media Player Buttons (`Generic.kl` Remapping)**:
-   Inspecting `system_a/system/usr/keylayout/Generic.kl` revealed that MECHEN remapped three Linux scancodes for the physical playback buttons on the H10:
+1. **Stock `Generic.kl` Media Key Remapping (ODM Carryover)**:
+   Inspecting `system_a/system/usr/keylayout/Generic.kl` revealed that the stock firmware remaps three Linux scancodes:
    ```text
    key 100   MEDIA_PLAY_PAUSE   # Standard AOSP: ALT_RIGHT
    key 103   MEDIA_PREVIOUS     # Standard AOSP: DPAD_UP
    key 108   MEDIA_NEXT         # Standard AOSP: DPAD_DOWN
    ```
-   Without this customization, a stock LineageOS/TrebleDroid build would treat the physical Play/Pause, Previous, and Next buttons as keyboard/D-pad keys. Our build script patches `frameworks/base/data/keyboards/Generic.kl` directly to preserve stock button behavior.
+   > **Hardware note**: The MECHEN H10 itself only has physical **Power** and **Volume +/-** buttons (no physical Play/Pause, Prev, or Next keys); these `Generic.kl` entries are an ODM carryover from sibling `m404` DAP models in the shared stock firmware. We keep them for stock parity.
 
 2. **Stock `product_a` Framework Overlay Values**:
    Decoding `product_a/overlay/framework-res__auto_generated_rro_product.apk` revealed critical hardware defaults that would otherwise be lost when replacing `system_a`/`product_a`:
@@ -243,11 +243,11 @@ Verified live on the connected MECHEN H10 running `LINEAGE_VERSION=20.0-20261129
 | **Display & Touch** | **WORKING** | `480x800 @ 210 dpi`, `mtk-tpd` multi-touch, `leds-mt65xx` brightness (`0–255`), software nav bar active |
 | **MECHEN H10 RRO Overlay** | **WORKING** | `me.phh.treble.overlay.mechen.h10` is `STATE_ENABLED` (`4/4` bools mapped into `framework-res.apk`; harmless idmap warning on deprecated `config_wifi_tcp_buffers`) |
 | **Speaker & 3.5mm Audio** | **WORKING** | MTK Audio HAL (`AUDIO_FORMAT_PCM_32_BIT` @ `48 kHz`), `mt63xx-accdet Headset` 3.5mm jack plug/unplug detection works |
-| **Physical DAP Buttons** | **WORKING** | `mtk-kpd` (`KEY_RIGHTALT`/`KEY_UP`/`KEY_DOWN` -> `MEDIA_PLAY_PAUSE`/`MEDIA_PREVIOUS`/`MEDIA_NEXT` via patched `Generic.kl`), Volume Up/Down, Power |
+| **Physical Buttons** | **WORKING** | Power, Volume Up/Down (`mtk-kpd` / `mtk-pmic-keys`; no physical Play/Pause/Prev/Next buttons on H10 hardware) |
 | **Wi-Fi** | **WORKING** | `wlan0` UP, connects cleanly |
 | **Bluetooth** | **WORKING** | `state: ON`, `0` crashes, pairing & audio working |
 | **Battery & Charging** | **WORKING** | `eta696x`/`mt6357` reporting level, voltage (`4179 mV`), temperature, USB/AC charging |
-| **Sensors** | **WORKING** | Accelerometer, Light, Proximity all active (`dumpsys sensorservice`) |
+| **Sensors & Auto-Brightness** | **PARTIAL** | Accelerometer works; MTK `k62v1_64_bsp` HAL registers `LIGHT`/`PROXIMITY` stubs (and `vendor_FrameworkResOverlayExt.apk` enables `config_automatic_brightness_available`), but H10 does not have a working ambient light sensor — auto-brightness does not work (manual brightness slider works) |
 | **USB / ADB / MTP / SD** | **WORKING** | ADB (`0e8d:201c`), MTP, SD card all working |
 
 ### Step 7.5: Rolling Back to Official Stock Firmware
@@ -327,11 +327,80 @@ Flashed via LK bootloader `fastboot` (`vbmeta_a`, `vbmeta_system_a`, `super` in 
 | :--- | :---: | :--- |
 | **OS & Stability** | **WORKING** | `sys.boot_completed=1`, Android `14` (`SDK 34`), `21.0-20261130-UNOFFICIAL-arm64_bvN`, **`0` crashes** in `logcat -b crash` |
 | **Display & Overlay** | **WORKING** | `480×800 @ 210 dpi`, `me.phh.treble.overlay.mechen.h10` `STATE_ENABLED`, **`0` `idmap` warnings** |
-| **Bluetooth** | **WORKING** | `enabled: true`, `state: ON` (`00:00:46:00:00:01`), toggle `disable`/`enable` tested, **`Bluetooth crashed 0 times`** |
+| **Bluetooth & LDAC** | **WORKING** | `enabled: true`, `state: ON` (`00:00:46:00:00:01`), toggle `disable`/`enable` tested, **`Bluetooth crashed 0 times`**, A2DP & **LDAC** audio verified |
 | **Wi-Fi (2.4 & 5 GHz)** | **WORKING** | `wlan0` UP, live scan returned both `2.4 GHz` (`2412`/`2437 MHz`) and `5 GHz` (`5260`/`5745 MHz`) APs |
-| **Audio HAL & Jack** | **WORKING** | MTK `audio@7.0`, `48000 Hz`, `AUDIO_FORMAT_PCM_32_BIT`, 2ch, `mt63xx-accdet Headset` present |
-| **Input & DAP Keys** | **WORKING** | `mtk-kpd`, `mtk-pmic-keys`, `mtk-tpd`, `Generic.kl` keys `100` (`MEDIA_PLAY_PAUSE`), `103` (`MEDIA_PREVIOUS`), `108` (`MEDIA_NEXT`) |
+| **Audio HAL, Jack & USB DAC** | **WORKING** | MTK `audio@7.0`, `48000 Hz`, `AUDIO_FORMAT_PCM_32_BIT`, 2ch, `mt63xx-accdet Headset`, external **USB-C DAC** verified |
+| **Input & Physical Buttons** | **WORKING** | `mtk-kpd`, `mtk-pmic-keys`, `mtk-tpd` (Power, Vol+/-; no physical media keys on H10 hardware; stock `Generic.kl` `100`/`103`/`108` carryover preserved) |
 | **eBPF & Networking** | **WORKING** | `/sys/fs/bpf` populated cleanly (`loader/`, `map_gpuMem_*`, `map_timeInState_*`) |
-| **Battery & Backlight** | **WORKING** | `100%`, `4186 mV`, `24.8°C`, AC/USB charging, `lcd-backlight` (`14/255`) |
-| **Sensors** | **WORKING** | MTK `ACCELEROMETER`, `LIGHT`, `PROXIMITY` active (`dumpsys sensorservice`) |
-| **Storage & SELinux** | **WORKING** | Kernel `4.19.191`, `Permissive`, `/data` mounted cleanly (`2.3G` free) |
+| **Battery & Backlight** | **WORKING** | `100%`, `4186 mV`, `24.8°C`, AC/USB charging, manual `lcd-backlight` (`14/255`) |
+| **Sensors & Auto-Brightness** | **PARTIAL** | MTK `ACCELEROMETER` active; `LIGHT`/`PROXIMITY` are registered by stock MTK HAL but H10 lacks a working ambient light sensor (auto-brightness does not work) |
+| **Storage, microSD & SELinux** | **WORKING** | Kernel `4.19.191`, `Permissive`, `/data` mounted cleanly (`2.3G` free), **microSD card** verified |
+
+---
+
+## 9. LineageOS 22.2 (Android 15 QPR2) & MECHEN H10 Hardware Polish
+
+On branch `lineage-22`, the build pipeline was upgraded to **LineageOS 22.2 (Android 15 QPR2 / API 35, `BP1A.250505.005`)** while folding in a comprehensive set of real-world hardware corrections and DAP polish fixes discovered during live testing on LineageOS 21.
+
+### Step 9.1: Upstream TrebleDroid Transition (`MisterZtr/LineageOS_gsi`)
+- `AndyCGYan` discontinued full TrebleDroid (`-td`) branches after `lineage-21-td` (retaining only `lineage-22-light`), whereas **`MisterZtr/LineageOS_gsi`** and **`MisterZtr/treble_manifest`** (`lineage-22.2`) actively maintain full Android 15 TrebleDroid builds, including:
+  - Native **Vanilla + EXT4** target **`lineage_arm64_bvN4-bp1a-userdebug`** (avoiding EROFS and avoiding the Vulkan/MDP overrides in `bvNE`).
+  - Full Android 15 kernel `4.19` / `bpfloader` / `Connectivity` / `netd` / `DnsResolver` / `external/selinux` (`fuseblk`, `iso9660`, `udf`) / `vndk` compatibility patches.
+- Created [`scripts/remote_build_lineage22.sh`](scripts/remote_build_lineage22.sh):
+  - Strips the unused GitLab `vendor/gapps` project from `.repo/local_manifests/manifest.xml` (saving multi-GB download/storage for Vanilla builds).
+  - Implements smart missing-project resume during `repo sync` retries (fetching only unfetched project directories at `-j1` followed by `repo sync -l -j8`) so anonymous GitHub rate limits are not wasted re-checking already-fetched repos.
+  - Applied all TrebleDroid + LineageOS 22.2 personal patches with **0 conflicts**.
+  - Proactively patched Android 15's `packages/modules/Bluetooth/system/gd/hci/controller.cc:513` (which still had the same unvalidated `CommandCompleteView` bug on MediaTek `connac1x`) using Android 15's `log::error("invalid command complete view")`, alongside `system/core/init/selinux.cpp:436` (`PLOG(ERROR)`) and `WITH_ADB_INSECURE` (`ro.adb.secure=0`).
+
+### Step 9.2: Real-World MECHEN H10 Hardware Audit & Bespoke DAP Polish
+Live testing on LineageOS 21 revealed several smartphone artifacts inherited from stock `vendor_a`'s generic MediaTek `k62v1_64_bsp` BSP. All were audited against stock `vendor_a` and fixed cleanly for LineageOS 22.2:
+
+1. **Device Identity (`unknown TrebleDroid vanilla` → `MECHEN H10`)**:
+   - Patched `device/phh/treble/lineage_arm64_bvN4.mk` (`PRODUCT_BRAND := MECHEN`, `PRODUCT_MANUFACTURER := MECHEN`, `PRODUCT_MODEL := MECHEN H10`, `PRODUCT_SYSTEM_BRAND := MECHEN`, `PRODUCT_SYSTEM_MANUFACTURER := MECHEN`, `PRODUCT_SYSTEM_MODEL := MECHEN H10`, `PRODUCT_SYSTEM_NAME := m404`).
+   - Added [`overlay/mechen-h10/system.prop`](overlay/mechen-h10/system.prop) via `TARGET_SYSTEM_PROP` for `ro.product.marketname=MECHEN H10` and `bluetooth.device.default_name=MECHEN H10` (note: placing space-containing values directly in `PRODUCT_SYSTEM_DEFAULT_PROPERTIES` causes GNU Make to split on whitespace — a separate `.prop` file preserves `"MECHEN H10"` intact).
+2. **Wi-Fi-Only DAP (Remove Phantom SIM & Emergency Calling UI)**:
+   - Stock `vendor_a/etc/permissions/` ships `android.hardware.telephony.gsm.xml` and `android.hardware.telephony.ims.xml` despite no physical SIM slot or cellular modem.
+   - Created [`overlay/mechen-h10/permissions/mechen_h10_wifi_only.xml`](overlay/mechen-h10/permissions/mechen_h10_wifi_only.xml) installed to `/system/product/etc/permissions/` using AOSP `SystemConfig.java`'s `<unavailable-feature>` override to strip `android.hardware.telephony`, `telephony.gsm`, and `telephony.ims`.
+   - Set `config_voice_capable=false`, `config_sms_capable=false`, `config_mobile_data_capable=false`, and `config_enable_emergency_call_while_sim_locked=false` in [`overlay/mechen-h10/res/values/config.xml`](overlay/mechen-h10/res/values/config.xml), plus `ro.radio.noril=yes` and `ro.telephony.disable-call=true` in [`overlay/mechen-h10/mechen_h10.mk`](overlay/mechen-h10/mechen_h10.mk).
+3. **No Ambient Light / Proximity Sensor (Remove Non-Functional Auto-Brightness)**:
+   - Stock `vendor_a` ships `android.hardware.sensor.light.xml`, `android.hardware.sensor.proximity.xml`, and `vendor_FrameworkResOverlayExt.apk` (`config_automatic_brightness_available=true`) despite no physical ALS on the H10.
+   - Stripped `android.hardware.sensor.light` and `android.hardware.sensor.proximity` via `<unavailable-feature>` and set `config_automatic_brightness_available=false` in `overlay/mechen-h10/res/values/config.xml`.
+4. **No Camera or Flash LED (Remove Camera App & Flashlight QS Tile)**:
+   - Stock `vendor_a/etc/permissions/android.hardware.camera.xml` declares 9 camera/flash features. Stripped all 9 (`camera`, `camera.any`, `camera.front`, `camera.autofocus`, `camera.flash`, `camera.level.full`, `camera.capability.*`) via `<unavailable-feature>` (which also hides the Quick Settings Flashlight tile), and set `PRODUCT_NO_CAMERA := true` in `lineage_arm64_bvN4.mk` (natively excluding `Aperture`).
+5. **No Notification / Battery LED**:
+   - Set `config_intrusiveNotificationLed=false` in `overlay/mechen-h10/res/values/config.xml` and patched `lineage-sdk/lineage/res/res/values/config.xml` `config_deviceLightCapabilities` from `8` → `0`.
+6. **No Vibration Motor (Hide Vibration & Haptics Settings)**:
+   - Stock `vendor_a` starts `android.hardware.vibrator-service.mediatek` even with no haptic motor. Patched `frameworks/base/services/core/java/com/android/server/vibrator/VibratorManagerService.java:297` to honor `ro.hardware.vibrator.disabled=true` (returning `mVibratorIds = new int[0]`, so `Vibrator.hasVibrator()` returns `false` everywhere with zero HAL stall).
+7. **Battery Design Capacity Bug (`294 mAh` → `2,940 mAh`)**:
+   - Live sysfs inspection on the H10 caught a `10×` typo in MediaTek's stock MT6357 kernel fuel-gauge driver:
+     - `/sys/class/power_supply/battery/charge_full` = `2946000` µAh (`2,946 mAh`, matching `Charge counter = 2857620` µAh at `98%`)
+     - `/sys/class/power_supply/battery/charge_full_design` = `294000` µAh (`294 mAh` — missing a trailing zero!)
+   - Patched `frameworks/base/services/core/java/com/android/server/BatteryService.java` to honor `ro.battery.design_capacity_uah=2940000` (`2,940 mAh`).
+8. **Bluetooth & Wi-Fi MAC Address Findings**:
+   - Confirmed `/mnt/vendor/nvdata` is mounted cleanly and `nvram_daemon` / `nvram-hidl-1-1` succeed (`ProtectDataFile Check Success!!`).
+   - Bluetooth `00:00:46:00:00:01` is MediaTek `libbluetooth_mtk.so`'s default placeholder when factory `/mnt/vendor/nvdata/APCFG/APRDEB/BT_Addr` is unprogrammed (still pairs & streams LDAC cleanly; a unique locally-administered unicast MAC can optionally be written to a backed-up `BT_Addr` after flashing).
+   - Wi-Fi `36:72:...` / `ea:68:...` (locally-administered bit `0x02` set) is Android's built-in per-network MAC randomization (configurable per network via *"Use device MAC"*).
+
+### Step 9.3: Compilation, Packaging & 6/6 Offline Verification
+- **Build Timings (`root@192.168.106.9`, 32 cores, `180 GiB` RAM `tmpfs` `/mnt/lineage-out`, peak `87 GiB`)**:
+  - Initial clean build (`184,649` targets): `2h 46m 03s`
+  - Polish rebuild (`services.jar` + `lineage-sdk`, `3,810` targets): `23m 57s`
+  - Final `system.prop` repack (`572` targets): `7m 33s`
+- **Final Release Artifacts (`dist/SHA256SUMS`)**:
+  ```text
+  368e2c8a32547e749957667aeee01721b817636ff2f85f8392b1acf33a5611a4  lineage-22.2-mechen-h10-arm64-bvN4.img
+  f2f8e86ff804ec03806e03a73b9f0a56ce01256b76b5e7fc24d5b5a410db0c09  vbmeta_disabled.img
+  f2f8e86ff804ec03806e03a73b9f0a56ce01256b76b5e7fc24d5b5a410db0c09  vbmeta_system_disabled.img
+  5b964365abccd3bc18f3eba49860abf954ef753ed590a3d5693dc30850b28444  super_lineage22.img
+  ```
+
+| Check | Result | Details |
+| :--- | :---: | :--- |
+| 1. `e2fsck -fn` | **PASS** | Valid ext4 (`8,641/8,960` files, `622,489/630,697` blocks), `0` errors |
+| 2. `debugfs` inspection | **PASS** | `SDK=35`, `RELEASE=15`, `22.2-20261130-VANILLA-EXT4-GSI`, `MECHEN H10`, `bluetooth.device.default_name=MECHEN H10`, `ro.adb.secure=0`, `ro.radio.noril=yes`, `ro.hardware.vibrator.disabled=true`, `ro.battery.design_capacity_uah=2940000`, VNDK v31 apex, `treble-overlay-mechen-h10.apk`, `mechen_h10_wifi_only.xml`, `Aperture` absent, `Generic.kl` parity |
+| 3. `super` budget | **PASS** | `system_a` (`2,624,835,584 B`) + `vendor_a` (`368,828,416 B`) = `2,993,664,000 B` (`1,889 MiB` headroom) |
+| 4. `avbtool info_image` | **PASS** | `Flags: 3` (AVB verification + dm-verity disabled) |
+| 5. `simg2img` + `lpdump` | **PASS** | `Metadata 10.2`, `virtual_ab_device`, 3 slots, `main_a`/`main_b` `4,974,444,544 B`, `system_a` + `vendor_a` only |
+| 6. Android 15 `secilc` merge | **PASS** | Compiled `1.2M` `merged_sepolicy` against stock `vendor_a` (`31.0`) with **0 errors** |
+
+> **Flashing Status**: Postponed per user request (`dist/super_lineage22.img` is packaged, checksummed, and offline-verified 6/6, ready to flash via LK bootloader `fastboot` whenever approved).

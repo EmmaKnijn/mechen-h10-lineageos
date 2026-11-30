@@ -5,11 +5,12 @@ REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 DIST_DIR="${REPO_ROOT}/dist"
 WORK_DIR="${REPO_ROOT}/work"
 VERIFY_DIR="${WORK_DIR}/verify"
-LINEAGE_VER="${LINEAGE_VER:-21.0}"
+LINEAGE_VER="${LINEAGE_VER:-22.2}"
 LINEAGE_MAJOR="${LINEAGE_VER%%.*}"
-ANDROID_REL="${ANDROID_REL:-14}"
-ANDROID_SDK="${ANDROID_SDK:-34}"
-SYS_IMG="${DIST_DIR}/lineage-${LINEAGE_VER}-mechen-h10-arm64-bvN.img"
+ANDROID_REL="${ANDROID_REL:-15}"
+ANDROID_SDK="${ANDROID_SDK:-35}"
+SYS_VARIANT="${SYS_VARIANT:-bvN4}"
+SYS_IMG="${DIST_DIR}/lineage-${LINEAGE_VER}-mechen-h10-arm64-${SYS_VARIANT}.img"
 VBMETA_IMG="${DIST_DIR}/vbmeta_disabled.img"
 SUPER_IMG="${DIST_DIR}/super_lineage${LINEAGE_MAJOR}.img"
 VENDOR_SELINUX="${WORK_DIR}/extracted/vendor_selinux"
@@ -70,7 +71,24 @@ debugfs -R "cat /system/usr/keylayout/Generic.kl" "${SYS_IMG}" 2>/dev/null | gre
 grep -q 'MEDIA_PLAY_PAUSE' "${VERIFY_DIR}/generic_kl_check.txt"
 grep -q 'MEDIA_PREVIOUS' "${VERIFY_DIR}/generic_kl_check.txt"
 grep -q 'MEDIA_NEXT' "${VERIFY_DIR}/generic_kl_check.txt"
-echo "PASS [2/6]: Android ${ANDROID_REL} / LineageOS ${LINEAGE_VER} Vanilla, VNDK 31, MECHEN H10 overlay, and media keys verified."
+
+# Verify Wi-Fi-only DAP permissions & properties (no phantom SIM/telephony/camera/ALS/vibrator)
+if debugfs -R "cat /system/product/etc/permissions/mechen_h10_wifi_only.xml" "${SYS_IMG}" 2>/dev/null | grep -q 'android.hardware.camera.flash'; then
+    echo "  Found Wi-Fi-only DAP unavailable-feature overrides (telephony, camera/flash, ALS/proximity)."
+else
+    echo "FAIL: mechen_h10_wifi_only.xml missing expected unavailable-feature entries!" >&2
+    exit 1
+fi
+if debugfs -R "ls /system/product/priv-app" "${SYS_IMG}" 2>/dev/null | grep -qi 'Aperture'; then
+    echo "FAIL: Aperture camera app still present in MECHEN H10 image!" >&2
+    exit 1
+fi
+grep -q '^ro\.radio\.noril=yes$' "${VERIFY_DIR}/built_system_build.prop"
+grep -q '^ro\.hardware\.vibrator\.disabled=true$' "${VERIFY_DIR}/built_system_build.prop"
+grep -q '^ro\.battery\.design_capacity_uah=2940000$' "${VERIFY_DIR}/built_system_build.prop"
+grep -q '^bluetooth\.device\.default_name=MECHEN H10$' "${VERIFY_DIR}/built_system_build.prop"
+grep -q '^ro\.product\.system\.model=MECHEN H10$' "${VERIFY_DIR}/built_system_build.prop"
+echo "PASS [2/6]: Android ${ANDROID_REL} / LineageOS ${LINEAGE_VER} Vanilla (MECHEN H10), VNDK 31, RRO overlay, DAP overrides, and Generic.kl verified."
 
 echo "[3/6] Checking super partition size budget..."
 SYS_SIZE="$(stat -c %s "${SYS_IMG}")"

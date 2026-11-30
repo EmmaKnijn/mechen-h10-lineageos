@@ -13,4 +13,14 @@
 
     <!-- Wake screen when USB power is unplugged -->
     <bool name="config_unplugTurnsOnScreen">true</bool>
+
+    <!-- MECHEN H10 lacks a working ambient light sensor and notification LED -->
+    <bool name="config_automatic_brightness_available">false</bool>
+    <bool name="config_intrusiveNotificationLed">false</bool>
+
+    <!-- Wi-Fi-only DAP: no SIM slot, modem/RIL, voice calling, SMS, or mobile data -->
+    <bool name="config_voice_capable">false</bool>
+    <bool name="config_sms_capable">false</bool>
+    <bool name="config_mobile_data_capable">false</bool>
+    <bool name="config_enable_emergency_call_while_sim_locked">false</bool>
 </resources>

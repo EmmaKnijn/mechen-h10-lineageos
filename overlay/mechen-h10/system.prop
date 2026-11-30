@@ -1,0 +1,3 @@
+# MECHEN H10 display name properties (separate .prop file to preserve whitespace in values)
+ro.product.marketname=MECHEN H10
+bluetooth.device.default_name=MECHEN H10
