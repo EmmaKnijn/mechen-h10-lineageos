@@ -403,4 +403,21 @@ Live testing on LineageOS 21 revealed several smartphone artifacts inherited fro
 | 5. `simg2img` + `lpdump` | **PASS** | `Metadata 10.2`, `virtual_ab_device`, 3 slots, `main_a`/`main_b` `4,974,444,544 B`, `system_a` + `vendor_a` only |
 | 6. Android 15 `secilc` merge | **PASS** | Compiled `1.2M` `merged_sepolicy` against stock `vendor_a` (`31.0`) with **0 errors** |
 
-> **Flashing Status**: Postponed per user request (`dist/super_lineage22.img` is packaged, checksummed, and offline-verified 6/6, ready to flash via LK bootloader `fastboot` whenever approved).
+### Step 9.4: Live Hardware Verification (`lineage-22.2`)
+Flashed via LK bootloader `fastboot` (`vbmeta_a`, `vbmeta_system_a`, `super_lineage22.img` in `112.0s`, clean `userdata.img`, `erase md_udc`, `erase metadata`, `reboot`). First boot reached ADB in **`2m 40s`** and completed to `sys.boot_completed=1` on the first try!
+
+| Subsystem | Status | Live Android 15 Verification Notes |
+| :--- | :---: | :--- |
+| **OS & Stability** | **WORKING** | `sys.boot_completed=1`, Android `15` (`SDK 35`), `22.2-20261130-VANILLA-EXT4-GSI`, **`0` crashes** in `logcat -b crash` |
+| **Bluetooth** | **WORKING** | `enabled: true`, `state: ON`, `name: MECHEN H10`, **`Bluetooth crashed 0 times`** (proactive `controller.cc:513` fix verified) |
+| **Wi-Fi (5 & 2.4 GHz)** | **WORKING** | `wlan0` UP, live `5220`/`5640 MHz` AP scan verified |
+| **MECHEN H10 RRO Overlay** | **WORKING** | `me.phh.treble.overlay.mechen.h10` `STATE_ENABLED`, **`0` `idmap` warnings** |
+| **Battery Design Capacity** | **WORKING** | `dumpsys battery` reports **`Design capacity: 2940000`** (`2,940 mAh`, matching `Charge counter: 2857620` at `98%`) |
+| **Vibrator Cleanup** | **WORKING** | `dumpsys vibrator_manager` reports `Vibrators: (empty)`, `isVibratorControllerRegistered = false` |
+| **Camera / Flashlight / ALS** | **WORKING** | `Aperture` absent; all 9 `camera*`/`.flash`, `sensor.light`, `sensor.proximity`, `telephony`, `telephony.gsm`, `telephony.ims` stripped |
+| **Audio HAL & eBPF** | **WORKING** | MTK `audio@7.0` `48000 Hz` `AUDIO_FORMAT_PCM_32_BIT`; `/sys/fs/bpf` populated (`loader`, `map_gpuMem_*`, `map_timeInState_*`) |
+| **Sensors** | **WORKING** | MTK `ACCELEROMETER` active (`dumpsys sensorservice`) |
+
+> **Notes for LineageOS 23.2**:
+> - TrebleDroid's `rw-system.sh` copies `ro.product.vendor.model=k62v1_64_bsp` over `ro.product.system.model` at boot (`ro.product.marketname=MECHEN H10` and `bluetooth.device.default_name=MECHEN H10` stay intact).
+> - Android 15 exposes 5 granular telephony sub-features (`telephony.calling`, `telephony.data`, `telephony.messaging`, `telephony.radio.access`, `telephony.subscription`) that can also be added to `mechen_h10_wifi_only.xml` in `lineage-23.2`.

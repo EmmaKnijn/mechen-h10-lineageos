@@ -7,26 +7,25 @@ Source-built **LineageOS 22.2 (Android 15 QPR2, Vanilla EXT4)** with **TrebleDro
 
 ---
 
-## Hardware Status
+## Hardware Status (`lineage-22.2`)
 
-- **LineageOS 22.2 (`22.2-20261130-VANILLA-EXT4-GSI`, `BP1A.250505.005`)**: Built & passed **6/6 offline verification checks** (including Android 15 `secilc` merge against stock Android 12 `vendor_a`) — live flashing & on-device testing pending.
-- Table below reflects live-verified MECHEN H10 hardware running stock Android 12 (`VNDK 31`) `vendor_a` + stock ARM64 Linux `4.19.191` `boot.img`:
+Tested live on MECHEN H10 running **LineageOS 22.2 (Android 15 QPR2, `22.2-20261130-VANILLA-EXT4-GSI`, `BP1A.250505.005`)** over stock Android 12 (`VNDK 31`) `vendor_a` + stock ARM64 Linux `4.19.191` `boot.img`:
 
 | Feature | Status | Notes |
 | :--- | :---: | :--- |
-| Boot & Stability | ✅ | `sys.boot_completed=1`, `0` crashes in `logcat -b crash` |
+| Boot & Stability | ✅ | `sys.boot_completed=1`, **`0` crashes** in `logcat -b crash` |
 | Display & Touchscreen | ✅ | `480×800 @ 210 dpi`, `mtk-tpd`, `leds-mt65xx` brightness (`0–255`) |
 | Accelerometer | ✅ | MTK `ACCELEROMETER` active (`dumpsys sensorservice`) |
 | Speaker & 3.5mm Audio | ✅ | 32-bit PCM @ `48 kHz` (`audio@7.0`), `mt63xx-accdet` jack detection |
 | Physical Buttons | ✅ | Power, Volume Up/Down |
-| Wi-Fi (2.4 & 5 GHz) | ✅ | `wlan0` UP, live 2.4 GHz & 5 GHz AP scan verified |
-| Bluetooth & LDAC Audio | ✅ | `connac1x` ON (`0` crashes with `controller.cc` fix), A2DP & **LDAC** playback verified |
+| Wi-Fi (2.4 & 5 GHz) | ✅ | `wlan0` UP, live 5 GHz (`5220`/`5640 MHz`) & 2.4 GHz AP scan verified |
+| Bluetooth & LDAC Audio | ✅ | `connac1x` ON (`name: MECHEN H10`, **`0` crashes** with `controller.cc` fix), A2DP & **LDAC** verified |
 | microSD Card Storage | ✅ | microSD card read/write verified |
 | USB-C OTG / External DAC | ✅ | External USB audio DAC verified |
-| Battery & Charging | ✅ | `eta696x` / `mt6357` (`100%`, `4186 mV`, USB/AC charging; design capacity fixed to `2,940 mAh` in 22.2) |
-| eBPF & Networking | ✅ | `/sys/fs/bpf` populated cleanly (`map_gpuMem_*`, `map_timeInState_*`) |
+| Battery & Charging | ✅ | `eta696x` / `mt6357`, design capacity fixed to **`2,940 mAh`** (`2940000` µAh) |
+| eBPF & Networking | ✅ | `/sys/fs/bpf` populated cleanly (`loader`, `map_gpuMem_*`, `map_timeInState_*`) |
 | USB MTP / ADB | ✅ | `0e8d:201c`, `WITH_ADB_INSECURE=true` |
-| MECHEN H10 RRO Overlay | ✅ | `me.phh.treble.overlay.mechen.h10` (`STATE_ENABLED`, `0` `idmap` warnings) |
+| MECHEN H10 RRO & DAP Polish | ✅ | `STATE_ENABLED` (`0` `idmap` warnings), `0` vibrators, no `Aperture`/Flashlight/ALS/LED |
 | 3.5mm Inline Remote / Mic | 🧪 | Headset button controls & TRRS microphone yet to be tested |
 | Deep Sleep & Standby Drain | 🧪 | Overnight suspend / wakelock behavior yet to be measured |
 | Offline Charging Mode | 🧪 | Power-off battery charging UI (`healthd`) yet to be tested |
