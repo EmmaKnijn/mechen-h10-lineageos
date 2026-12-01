@@ -5,6 +5,11 @@
     <unavailable-feature name="android.hardware.telephony" />
     <unavailable-feature name="android.hardware.telephony.gsm" />
     <unavailable-feature name="android.hardware.telephony.ims" />
+    <unavailable-feature name="android.hardware.telephony.calling" />
+    <unavailable-feature name="android.hardware.telephony.data" />
+    <unavailable-feature name="android.hardware.telephony.messaging" />
+    <unavailable-feature name="android.hardware.telephony.radio.access" />
+    <unavailable-feature name="android.hardware.telephony.subscription" />
     <unavailable-feature name="android.hardware.sensor.light" />
     <unavailable-feature name="android.hardware.sensor.proximity" />
     <unavailable-feature name="android.hardware.camera" />

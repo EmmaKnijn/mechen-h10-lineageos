@@ -5,10 +5,10 @@ REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 DIST_DIR="${REPO_ROOT}/dist"
 WORK_DIR="${REPO_ROOT}/work"
 VERIFY_DIR="${WORK_DIR}/verify"
-LINEAGE_VER="${LINEAGE_VER:-22.2}"
+LINEAGE_VER="${LINEAGE_VER:-23.2}"
 LINEAGE_MAJOR="${LINEAGE_VER%%.*}"
-ANDROID_REL="${ANDROID_REL:-15}"
-ANDROID_SDK="${ANDROID_SDK:-35}"
+ANDROID_REL="${ANDROID_REL:-16}"
+ANDROID_SDK="${ANDROID_SDK:-36}"
 SYS_VARIANT="${SYS_VARIANT:-bvN4}"
 SYS_IMG="${DIST_DIR}/lineage-${LINEAGE_VER}-mechen-h10-arm64-${SYS_VARIANT}.img"
 VBMETA_IMG="${DIST_DIR}/vbmeta_disabled.img"
@@ -79,10 +79,15 @@ else
     echo "FAIL: mechen_h10_wifi_only.xml missing expected unavailable-feature entries!" >&2
     exit 1
 fi
-if debugfs -R "ls /system/product/priv-app" "${SYS_IMG}" 2>/dev/null | grep -qi 'Aperture'; then
-    echo "FAIL: Aperture camera app still present in MECHEN H10 image!" >&2
-    exit 1
-fi
+for unwanted_app in Aperture Dialer Contacts Etar Messaging messaging; do
+    if debugfs -R "ls /system/product/priv-app" "${SYS_IMG}" 2>/dev/null | grep -qE "(^|[[:space:]])${unwanted_app}([[:space:]]|$)" \
+        || debugfs -R "ls /system/product/app" "${SYS_IMG}" 2>/dev/null | grep -qE "(^|[[:space:]])${unwanted_app}([[:space:]]|$)" \
+        || debugfs -R "ls /system/system_ext/priv-app" "${SYS_IMG}" 2>/dev/null | grep -qE "(^|[[:space:]])${unwanted_app}([[:space:]]|$)" \
+        || debugfs -R "ls /system/priv-app" "${SYS_IMG}" 2>/dev/null | grep -qE "(^|[[:space:]])${unwanted_app}([[:space:]]|$)"; then
+        echo "FAIL: Unwanted phone/camera app '${unwanted_app}' still present in MECHEN H10 DAP image!" >&2
+        exit 1
+    fi
+done
 grep -q '^ro\.radio\.noril=yes$' "${VERIFY_DIR}/built_system_build.prop"
 grep -q '^ro\.hardware\.vibrator\.disabled=true$' "${VERIFY_DIR}/built_system_build.prop"
 grep -q '^ro\.battery\.design_capacity_uah=2940000$' "${VERIFY_DIR}/built_system_build.prop"

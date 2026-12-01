@@ -421,3 +421,45 @@ Flashed via LK bootloader `fastboot` (`vbmeta_a`, `vbmeta_system_a`, `super_line
 > **Notes for LineageOS 23.2**:
 > - TrebleDroid's `rw-system.sh` copies `ro.product.vendor.model=k62v1_64_bsp` over `ro.product.system.model` at boot (`ro.product.marketname=MECHEN H10` and `bluetooth.device.default_name=MECHEN H10` stay intact).
 > - Android 15 exposes 5 granular telephony sub-features (`telephony.calling`, `telephony.data`, `telephony.messaging`, `telephony.radio.access`, `telephony.subscription`) that can also be added to `mechen_h10_wifi_only.xml` in `lineage-23.2`.
+
+---
+
+## 10. LineageOS 23.2 (Android 16 QPR2) — RAM-Only Build & WIP Status
+
+On branch `lineage-23`, the pipeline was upgraded to **LineageOS 23.2 (Android 16 QPR2 / API 36.1, `BP4A.251205.006`)** using `MisterZtr/LineageOS_gsi` (`lineage-23.2`) + `trebledroid-staging` and compiled **100% in RAM** on `root@192.168.106.9`.
+
+### Step 10.1: RAM-Only Build Architecture & Android 16 Quirks Solved
+- **RAM Seeding**: Mounted a `200 GiB` `tmpfs` at `/mnt/lineage-ram-src`, seeded it with `43 GiB` from `/mnt/lineage-src/lineage-22/.repo`, and switched branches in-place (`repo init -b lineage-23.2`). Sync completed in 2 attempts (`148 GiB / 200 GiB` in RAM) — drastically faster than HDD syncing.
+- **Android 16 Soong `OUT_DIR` Quirk**: Android 16 Soong rejects absolute `OUT_DIR` paths outside `$TOP` (`platform_testing/Android.bp:728: Path is outside directory`). Solved by mounting `/mnt/lineage-out` (`180 GiB` `tmpfs`) directly at `/build/out` and exporting relative `OUT_DIR=out`.
+- **Android 16 Patches & Dedicated DAP Cleanup (`scripts/remote_build_lineage23.sh`)**:
+  - Applied `trebledroid`, `trebledroid-staging` (`NetBpfLoad`, `bpfloader`, `StripXpermsCil`, `plat_sepolicy_genfs_202404.cil`, `sdcardfs`, `vndk`), and `personal` patches (~160+ patches; only one unrelated Goodix fingerprint sysfs guard did not apply).
+  - Switched `vendor/hardware_overlay/TrebleApp/Android.mk` back to prebuilt `app.apk` (avoiding a separate Gradle/Java 17 build).
+  - Updated Bluetooth `connac1x` guard for Android 16's renamed `packages/modules/Bluetooth/system/gd/hci/controller_impl.cc:515`.
+  - Added Android 15/16's 5 granular `telephony.*` `<unavailable-feature>` entries to `overlay/mechen-h10/permissions/mechen_h10_wifi_only.xml`.
+  - Appended a `k62v1_64_bsp` override to `device/phh/treble/rw-system.sh` so `MECHEN` / `MECHEN H10` survives boot-time vendor property copying.
+  - Stripped non-DAP apps (`Dialer`, `Contacts`, `Etar`, `Aperture`; lowercase `messaging` added to `remote_build_lineage23.sh` & `verify_images.sh` for the next rebuild).
+
+### Step 10.2: Compilation, Packaging & 6/6 Offline Verification
+- **Build Timing**: Compiled `lineage_arm64_bvN4-bp4a-userdebug` (`197,623 / 197,623` targets, cold Clang toolchain `ccache`) in `3h 25m 18s` (peaked at `83 GiB / 180 GiB` RAM `tmpfs` `/mnt/lineage-out`).
+- **Artifacts (`dist/SHA256SUMS`)**:
+  ```text
+  ff1b25d09e1d3a4af0610379c6356498618f08e837158e22a5638ec1409e3246  lineage-23.2-mechen-h10-arm64-bvN4.img
+  f2f8e86ff804ec03806e03a73b9f0a56ce01256b76b5e7fc24d5b5a410db0c09  vbmeta_disabled.img
+  f2f8e86ff804ec03806e03a73b9f0a56ce01256b76b5e7fc24d5b5a410db0c09  vbmeta_system_disabled.img
+  26625568e1e6232860420a01560d22db4a786e0ed7c5efacd92945e2daea4fcb  super_lineage23.img
+  ```
+- **Offline Checks**:
+  - `e2fsck -fn`: PASS (`8,608/8,640` files, `0` errors, valid ext4).
+  - `debugfs`: PASS (`SDK=36.1`, `RELEASE=16`, `MECHEN H10`, `VNDK 31`, RRO overlay, `Aperture`/`Dialer`/`Contacts`/`Etar` absent; lowercase `messaging` queued for removal on next rebuild).
+  - `super` budget: PASS (`3,065,294,848 / 4,974,444,544` B, `1,820 MiB` headroom).
+  - `avbtool` (`Flags: 3`) & `lpdump`: PASS.
+  - Android 16 `secilc` merge against stock Android 12 `vendor_a` (`31.0`): **PASS (`1.2M` `merged_sepolicy`, 0 errors)**.
+
+### Step 10.3: Known Issue (WIP — Bluetooth on Android 16)
+- Image flashed and **booted on the MECHEN H10**, but **Bluetooth is currently broken** on Android 16.
+- Offline inspection of `com.android.bt.capex` confirmed:
+  - `apex_payload.img` is valid `ext4` (not EROFS).
+  - HIDL `android.hardware.bluetooth@1.1::IBluetoothHci` is linked in `libbluetooth_jni.so`.
+  - Our `controller_impl.cc` `invalid command complete view` guard is compiled into `libbluetooth_jni.so`.
+  - `persist.bluetooth.system_audio_hal.enabled=true` and `bluetooth.profile.*` properties match working LineageOS 22.2.
+- **Next step**: Capture `adb logcat -b crash -d` and `dumpsys bluetooth_manager` once the MECHEN H10 is connected over ADB to pinpoint the Android 16 `com.android.bt` failure and rebuild with the fix (+ lowercase `messaging` stripped).
