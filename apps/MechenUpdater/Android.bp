@@ -1,0 +1,35 @@
+// Soong build configuration for MechenUpdater (MECHEN H10 LineageOS 23.2)
+// Uses AOSP's built-in Material You (Material 3 + Monet) and AppCompat libraries.
+
+android_app {
+    name: "MechenUpdater",
+    srcs: ["src/**/*.java"],
+    resource_dirs: ["res"],
+    manifest: "AndroidManifest.xml",
+
+    platform_apis: true,
+    certificate: "platform",
+    privileged: true,
+    system_ext_specific: true,
+
+    static_libs: [
+        "androidx.appcompat_appcompat",
+        "com.google.android.material_material",
+    ],
+
+    optimize: {
+        enabled: false,
+    },
+
+    required: [
+        "privapp_whitelist_one.knijn.mechenupdater",
+    ],
+}
+
+prebuilt_etc {
+    name: "privapp_whitelist_one.knijn.mechenupdater",
+    system_ext_specific: true,
+    sub_dir: "permissions",
+    src: "privapp-permissions-mechen-updater.xml",
+    filename_from_src: true,
+}

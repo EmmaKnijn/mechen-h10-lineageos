@@ -147,6 +147,18 @@ do_patch() {
         fi
     done
 
+    # 4a. Handle MediaTek MT6762 CommandStatus(UNKNOWN_HCI_COMMAND) for standard opcodes expecting
+    #     CommandComplete (e.g. READ_DEFAULT_ERRONEOUS_DATA_REPORTING 0x0c5a) instead of aborting.
+    local hci_layer="/build/packages/modules/Bluetooth/system/gd/hci/hci_layer.cc"
+    if [[ -f "${hci_layer}" ]] && grep -q 'if ((is_vendor_specific && (is_status && waiting_for == WaitingFor::COMPLETE) &&' "${hci_layer}"; then
+        sed -i \
+            -e 's/bool is_vendor_specific =/[[maybe_unused]] bool is_vendor_specific =/' \
+            -e 's/if ((is_vendor_specific && (is_status && waiting_for == WaitingFor::COMPLETE) &&/if (((is_status \&\& waiting_for == WaitingFor::COMPLETE) \&\&/' \
+            "${hci_layer}"
+        echo "Patched ${hci_layer} to handle UNKNOWN_HCI_COMMAND CommandStatus for non-vendor opcodes" | tee -a "${log_file}"
+        grep -n -C 3 'UNKNOWN_HCI_COMMAND' "${hci_layer}" | tee -a "${log_file}" || true
+    fi
+
     # 4b. Use prebuilt vendor/hardware_overlay/TrebleApp/app.apk (avoid requiring separate Gradle build)
     local treble_app_mk="/build/vendor/hardware_overlay/TrebleApp/Android.mk"
     if [[ -f "${treble_app_mk}" && -f /build/vendor/hardware_overlay/TrebleApp/app.apk ]]; then
@@ -253,10 +265,14 @@ ID_EOF
         fi
     fi
 
-    echo "=== [PATCH 3/4] Injecting MECHEN H10 RRO overlay & EXT4/ADB board config ==="
+    echo "=== [PATCH 3/4] Injecting MECHEN H10 RRO overlay, MechenUpdater & EXT4/ADB board config ==="
     rm -rf /build/vendor/hardware_overlay/Mechen/H10
     mkdir -p /build/vendor/hardware_overlay/Mechen/H10
     cp -rv /config/overlay/mechen-h10/* /build/vendor/hardware_overlay/Mechen/H10/
+    if [[ -d /config/apps/MechenUpdater ]]; then
+        mkdir -p /build/vendor/hardware_overlay/Mechen/H10/apps/MechenUpdater
+        cp -rv /config/apps/MechenUpdater/* /build/vendor/hardware_overlay/Mechen/H10/apps/MechenUpdater/
+    fi
 
     local treble_mk="/build/device/phh/treble/base.mk"
     if ! grep -q 'mechen_h10.mk' "${treble_mk}"; then

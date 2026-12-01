@@ -9,6 +9,7 @@ logs/
 # Built flashable LineageOS images (keep checksums if desired)
 dist/*.img
 dist/*.img.xz
+dist/*.img.gz
 dist/*.bin
 dist/*.sha256
 dist.zip

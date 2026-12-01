@@ -1,8 +1,11 @@
 # MECHEN H10 (MT6762/MT6765 k62v1_64_bsp) product customizations for TrebleDroid LineageOS
 
-# Include MECHEN H10 framework RRO overlay
+# Include MECHEN H10 framework RRO overlay, FOSS app store (Droid-ify), and MechenUpdater
 PRODUCT_PACKAGES += \
-    treble-overlay-mechen-h10
+    treble-overlay-mechen-h10 \
+    Droidify \
+    MechenUpdater \
+    privapp_whitelist_one.knijn.mechenupdater
 
 # Strip phantom telephony & ambient light/proximity sensor features inherited from stock MTK vendor_a
 PRODUCT_COPY_FILES += \

@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">MECHEN Updater</string>
+    <string name="action_check_updates">Check for Updates</string>
+    <string name="action_install_ota">Verify &amp; Install OTA (Virtual A/B)</string>
+    <string name="action_test_dsu">Test via DSU (Safe 1-Reboot)</string>
+    <string name="action_export_fastboot">Export Verified Image for Fastboot</string>
+    <string name="action_install">Install</string>
+    <string name="action_start_dsu">Start DSU</string>
+    <string name="action_reboot">Reboot to Apply Update</string>
+
+    <string name="tap_check_prompt">Tap "Check for Updates" to query GitHub Releases.</string>
+    <string name="no_matching_release">No matching release found for this LineageOS branch.</string>
+    <string name="no_release_notes">No release notes provided.</string>
+    <string name="label_status_log">Status Log</string>
+
+    <string name="status_idle">Idle</string>
+    <string name="status_checking">Checking GitHub Releases…</string>
+    <string name="status_error">Error — see status log</string>
+
+    <string name="dialog_ota_title">Install Virtual A/B OTA?</string>
+    <string name="dialog_ota_message">Download, SHA-256 verify, and apply %1$s via Virtual A/B update_engine? Your current slot remains untouched until the new slot boots cleanly.</string>
+
+    <string name="dialog_dsu_title">Test Build via DSU?</string>
+    <string name="dialog_dsu_message">Download, SHA-256 verify, and stage %1$s using Android Dynamic System Updates? Your super partition is not modified; a single reboot returns to your installed LineageOS.</string>
+
+    <string name="dialog_reboot_title">Reboot Now?</string>
+    <string name="dialog_reboot_message">Virtual A/B OTA is staged and ready. Reboot now to boot into the updated slot?</string>
+</resources>

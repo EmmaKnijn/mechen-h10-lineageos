@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    Privileged permissions allowlist for MechenUpdater on MECHEN H10 LineageOS 23.2.
+    Installed to /system/product/etc/permissions/privapp-permissions-mechen-updater.xml.
+-->
+<permissions>
+    <privapp-permissions package="one.knijn.mechenupdater">
+        <!-- Stage verified OTA payloads for update_engine -->
+        <permission name="android.permission.ACCESS_CACHE_FILESYSTEM" />
+        <!-- Launch DynamicSystemInstallationService for zero-risk DSU testing -->
+        <permission name="android.permission.MANAGE_DYNAMIC_SYSTEM" />
+        <!-- Reboot into updated slot after update_engine reports UPDATED_NEED_REBOOT -->
+        <permission name="android.permission.REBOOT" />
+        <!-- Standard OTA recovery permission -->
+        <permission name="android.permission.RECOVERY" />
+    </privapp-permissions>
+</permissions>

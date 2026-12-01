@@ -1,6 +1,6 @@
-# Building LineageOS 20 (Android 13) for the MECHEN H10 (`m404`)
+# Building LineageOS (20 – 23.2) for the MECHEN H10 (`m404`)
 
-This document records the complete, reproducible engineering process for analyzing the official MECHEN H10 firmware, designing a device-specific MECHEN H10 overlay, compiling a **Vanilla LineageOS 20 (Android 13)** image with **TrebleDroid (`lineage-20-td`)** patches from source on a remote Docker build host, packaging flashable artifacts, verifying compatibility offline against the stock firmware, and safely flashing/recovering the device.
+This document records the complete, reproducible engineering process for analyzing the official MECHEN H10 firmware, designing a device-specific MECHEN H10 overlay, compiling **Vanilla LineageOS (20 / Android 13 through 23.2 / Android 16 QPR2)** images with **TrebleDroid** patches from source on a remote Docker build host, packaging flashable artifacts, verifying compatibility offline against the stock firmware, and safely flashing/recovering the device. Sections 1–7 document the initial LineageOS 20 bring-up and flashing/unbrick procedures; Sections 8–10 cover LineageOS 21, 22.2, and 23.2.
 
 ---
 
@@ -53,7 +53,7 @@ This document records the complete, reproducible engineering process for analyzi
 
 ## 2. Stock Firmware Extraction & Hardware Findings
 
-Running [`scripts/inspect_firmware.sh`](scripts/inspect_firmware.sh) unpacked `super.img` non-destructively into `work/unpacked/` (`simg2img` + `lpunpack`) and read partition contents via `debugfs`:
+Running [`scripts/inspect_firmware.sh`](../scripts/inspect_firmware.sh) unpacked `super.img` non-destructively into `work/unpacked/` (`simg2img` + `lpunpack`) and read partition contents via `debugfs`:
 
 ```bash
 bash scripts/inspect_firmware.sh
@@ -86,18 +86,18 @@ bash scripts/inspect_firmware.sh
 
 ## 3. MECHEN H10 Device Overlay & Customization
 
-We created a dedicated TrebleDroid Runtime Resource Overlay under [`overlay/mechen-h10/`](overlay/mechen-h10/):
+We created a dedicated TrebleDroid Runtime Resource Overlay under [`overlay/mechen-h10/`](../overlay/mechen-h10/) *(initial LineageOS 20 configuration below; expanded in [§8](#8-lineageos-21-android-14--lineage-21-td-upgrade--verification)–[§10](#10-lineageos-232-android-16-qpr2--ram-only-build--bluetooth-hci-fix) with `system.prop`, `mechen_h10_wifi_only.xml`, and DAP properties)*:
 
-- [`overlay/mechen-h10/Android.mk`](overlay/mechen-h10/Android.mk): Defines `treble-overlay-mechen-h10` with `LOCAL_IS_RUNTIME_RESOURCE_OVERLAY := true` and `LOCAL_PRIVATE_PLATFORM_APIS := true` (required to override internal framework `config_*` resources), installed to `/system/product/overlay/treble-overlay-mechen-h10.apk`.
-- [`overlay/mechen-h10/AndroidManifest.xml`](overlay/mechen-h10/AndroidManifest.xml): Static overlay targeting `android`, gated on `ro.product.vendor.device=k62v1_64_bsp` (`priority=785`) so it automatically activates on the MECHEN H10.
-- [`overlay/mechen-h10/res/values/config.xml`](overlay/mechen-h10/res/values/config.xml): Preserves the 3.5mm audio jack dev-input flag, navigation bar, accelerated color transform, unplug wake, and Wi-Fi TCP buffer tuning.
-- [`overlay/mechen-h10/mechen_h10.mk`](overlay/mechen-h10/mechen_h10.mk): Adds `treble-overlay-mechen-h10` to `PRODUCT_PACKAGES` and preserves `qemu.hw.mainkeys=0`, `ro.audio.usb.period_us=16000`, and `persist.sys.fuse.passthrough.enable=true`.
+- [`overlay/mechen-h10/Android.mk`](../overlay/mechen-h10/Android.mk): Defines `treble-overlay-mechen-h10` with `LOCAL_IS_RUNTIME_RESOURCE_OVERLAY := true` and `LOCAL_PRIVATE_PLATFORM_APIS := true` (required to override internal framework `config_*` resources), installed to `/system/product/overlay/treble-overlay-mechen-h10.apk`.
+- [`overlay/mechen-h10/AndroidManifest.xml`](../overlay/mechen-h10/AndroidManifest.xml): Static overlay targeting `android`, gated on `ro.product.vendor.device=k62v1_64_bsp` (`priority=785`) so it automatically activates on the MECHEN H10.
+- [`overlay/mechen-h10/res/values/config.xml`](../overlay/mechen-h10/res/values/config.xml): Preserves the 3.5mm audio jack dev-input flag, navigation bar, accelerated color transform, unplug wake, and (on LineageOS 20) Wi-Fi TCP buffer tuning.
+- [`overlay/mechen-h10/mechen_h10.mk`](../overlay/mechen-h10/mechen_h10.mk): Adds `treble-overlay-mechen-h10` to `PRODUCT_PACKAGES` and preserves `qemu.hw.mainkeys=0`, `ro.audio.usb.period_us=16000`, and `persist.sys.fuse.passthrough.enable=true`.
 
 ---
 
 ## 4. Remote Docker Build Server Setup (`root@192.168.106.9`)
 
-To compile LineageOS 20 cleanly and quickly without overloading the local workstation (30 GiB RAM, Fedora 45), builds run remotely on **`root@192.168.106.9`** (40 CPU cores, 440 GiB RAM, Debian 13 Proxmox VE `7.0.14-30-pve`) inside an **Ubuntu 22.04 LTS Docker container** ([`scripts/Dockerfile`](scripts/Dockerfile)):
+To compile LineageOS 20 cleanly and quickly without overloading the local workstation (30 GiB RAM, Fedora 45), builds run remotely on **`root@192.168.106.9`** (40 CPU cores, 440 GiB RAM, Debian 13 Proxmox VE `7.0.14-30-pve`) inside an **Ubuntu 22.04 LTS Docker container** ([`scripts/Dockerfile`](../scripts/Dockerfile)):
 
 - **Persistent Source & Docker Storage (`/mnt/lineage-src`)**: Provisioned on the unused 465.76 GiB `/dev/sda1` LVM PV (`vg-build/lineage-src`, `ext4`, added to `/etc/fstab`). Holds:
   - `/mnt/lineage-src/docker` (Docker `data-root` via `/etc/docker/daemon.json` so the 37 GiB `pve-root` stays clean)
@@ -119,7 +119,7 @@ bash scripts/setup_remote_docker.sh
 
 ## 5. Source Sync, Patching & Compilation Log
 
-All remote build orchestration lives in [`scripts/remote_build_lineage20.sh`](scripts/remote_build_lineage20.sh):
+All remote build orchestration lives in [`scripts/remote_build_lineage20.sh`](../scripts/remote_build_lineage20.sh):
 
 ### Source Sync
 - `repo init -u https://github.com/LineageOS/android.git -b lineage-20.0 --git-lfs --depth=1`
@@ -149,7 +149,7 @@ All remote build orchestration lives in [`scripts/remote_build_lineage20.sh`](sc
 
 ## 6. Packaging & Offline Verification Results
 
-Packaging ([`scripts/package_images.sh`](scripts/package_images.sh)) produced four flashable outputs in `dist/` (note `super_lineage20.img` omits `product_a`/`product_b` because LineageOS 20 GSI symlinks `/product -> /system/product`):
+Packaging ([`scripts/package_images.sh`](../scripts/package_images.sh)) produced four flashable outputs in `dist/` (note `super_lineage20.img` omits `product_a`/`product_b` because LineageOS 20 GSI symlinks `/product -> /system/product`):
 
 | Artifact | Size | SHA-256 | Purpose |
 | :--- | :--- | :--- | :--- |
@@ -346,7 +346,7 @@ On branch `lineage-22`, the build pipeline was upgraded to **LineageOS 22.2 (And
 - `AndyCGYan` discontinued full TrebleDroid (`-td`) branches after `lineage-21-td` (retaining only `lineage-22-light`), whereas **`MisterZtr/LineageOS_gsi`** and **`MisterZtr/treble_manifest`** (`lineage-22.2`) actively maintain full Android 15 TrebleDroid builds, including:
   - Native **Vanilla + EXT4** target **`lineage_arm64_bvN4-bp1a-userdebug`** (avoiding EROFS and avoiding the Vulkan/MDP overrides in `bvNE`).
   - Full Android 15 kernel `4.19` / `bpfloader` / `Connectivity` / `netd` / `DnsResolver` / `external/selinux` (`fuseblk`, `iso9660`, `udf`) / `vndk` compatibility patches.
-- Created [`scripts/remote_build_lineage22.sh`](scripts/remote_build_lineage22.sh):
+- Created [`scripts/remote_build_lineage22.sh`](../scripts/remote_build_lineage22.sh):
   - Strips the unused GitLab `vendor/gapps` project from `.repo/local_manifests/manifest.xml` (saving multi-GB download/storage for Vanilla builds).
   - Implements smart missing-project resume during `repo sync` retries (fetching only unfetched project directories at `-j1` followed by `repo sync -l -j8`) so anonymous GitHub rate limits are not wasted re-checking already-fetched repos.
   - Applied all TrebleDroid + LineageOS 22.2 personal patches with **0 conflicts**.
@@ -357,11 +357,11 @@ Live testing on LineageOS 21 revealed several smartphone artifacts inherited fro
 
 1. **Device Identity (`unknown TrebleDroid vanilla` → `MECHEN H10`)**:
    - Patched `device/phh/treble/lineage_arm64_bvN4.mk` (`PRODUCT_BRAND := MECHEN`, `PRODUCT_MANUFACTURER := MECHEN`, `PRODUCT_MODEL := MECHEN H10`, `PRODUCT_SYSTEM_BRAND := MECHEN`, `PRODUCT_SYSTEM_MANUFACTURER := MECHEN`, `PRODUCT_SYSTEM_MODEL := MECHEN H10`, `PRODUCT_SYSTEM_NAME := m404`).
-   - Added [`overlay/mechen-h10/system.prop`](overlay/mechen-h10/system.prop) via `TARGET_SYSTEM_PROP` for `ro.product.marketname=MECHEN H10` and `bluetooth.device.default_name=MECHEN H10` (note: placing space-containing values directly in `PRODUCT_SYSTEM_DEFAULT_PROPERTIES` causes GNU Make to split on whitespace — a separate `.prop` file preserves `"MECHEN H10"` intact).
+   - Added [`overlay/mechen-h10/system.prop`](../overlay/mechen-h10/system.prop) via `TARGET_SYSTEM_PROP` for `ro.product.marketname=MECHEN H10` and `bluetooth.device.default_name=MECHEN H10` (note: placing space-containing values directly in `PRODUCT_SYSTEM_DEFAULT_PROPERTIES` causes GNU Make to split on whitespace — a separate `.prop` file preserves `"MECHEN H10"` intact).
 2. **Wi-Fi-Only DAP (Remove Phantom SIM & Emergency Calling UI)**:
    - Stock `vendor_a/etc/permissions/` ships `android.hardware.telephony.gsm.xml` and `android.hardware.telephony.ims.xml` despite no physical SIM slot or cellular modem.
-   - Created [`overlay/mechen-h10/permissions/mechen_h10_wifi_only.xml`](overlay/mechen-h10/permissions/mechen_h10_wifi_only.xml) installed to `/system/product/etc/permissions/` using AOSP `SystemConfig.java`'s `<unavailable-feature>` override to strip `android.hardware.telephony`, `telephony.gsm`, and `telephony.ims`.
-   - Set `config_voice_capable=false`, `config_sms_capable=false`, `config_mobile_data_capable=false`, and `config_enable_emergency_call_while_sim_locked=false` in [`overlay/mechen-h10/res/values/config.xml`](overlay/mechen-h10/res/values/config.xml), plus `ro.radio.noril=yes` and `ro.telephony.disable-call=true` in [`overlay/mechen-h10/mechen_h10.mk`](overlay/mechen-h10/mechen_h10.mk).
+   - Created [`overlay/mechen-h10/permissions/mechen_h10_wifi_only.xml`](../overlay/mechen-h10/permissions/mechen_h10_wifi_only.xml) installed to `/system/product/etc/permissions/` using AOSP `SystemConfig.java`'s `<unavailable-feature>` override to strip `android.hardware.telephony`, `telephony.gsm`, and `telephony.ims`.
+   - Set `config_voice_capable=false`, `config_sms_capable=false`, `config_mobile_data_capable=false`, and `config_enable_emergency_call_while_sim_locked=false` in [`overlay/mechen-h10/res/values/config.xml`](../overlay/mechen-h10/res/values/config.xml), plus `ro.radio.noril=yes` and `ro.telephony.disable-call=true` in [`overlay/mechen-h10/mechen_h10.mk`](../overlay/mechen-h10/mechen_h10.mk).
 3. **No Ambient Light / Proximity Sensor (Remove Non-Functional Auto-Brightness)**:
    - Stock `vendor_a` ships `android.hardware.sensor.light.xml`, `android.hardware.sensor.proximity.xml`, and `vendor_FrameworkResOverlayExt.apk` (`config_automatic_brightness_available=true`) despite no physical ALS on the H10.
    - Stripped `android.hardware.sensor.light` and `android.hardware.sensor.proximity` via `<unavailable-feature>` and set `config_automatic_brightness_available=false` in `overlay/mechen-h10/res/values/config.xml`.
@@ -370,7 +370,7 @@ Live testing on LineageOS 21 revealed several smartphone artifacts inherited fro
 5. **No Notification / Battery LED**:
    - Set `config_intrusiveNotificationLed=false` in `overlay/mechen-h10/res/values/config.xml` and patched `lineage-sdk/lineage/res/res/values/config.xml` `config_deviceLightCapabilities` from `8` → `0`.
 6. **No Vibration Motor (Hide Vibration & Haptics Settings)**:
-   - Stock `vendor_a` starts `android.hardware.vibrator-service.mediatek` even with no haptic motor. Patched `frameworks/base/services/core/java/com/android/server/vibrator/VibratorManagerService.java:297` to honor `ro.hardware.vibrator.disabled=true` (returning `mVibratorIds = new int[0]`, so `Vibrator.hasVibrator()` returns `false` everywhere with zero HAL stall).
+   - Stock `vendor_a` starts `android.hardware.vibrator-service.mediatek` even with no haptic motor. Patched `frameworks/base/services/core/java/com/android/server/vibrator/VibratorManagerService.java` to honor `ro.hardware.vibrator.disabled=true` (setting `vibratorIds = null` instead of calling `mNativeWrapper.getVibratorIds()`, so `Vibrator.hasVibrator()` returns `false` everywhere with zero HAL stall).
 7. **Battery Design Capacity Bug (`294 mAh` → `2,940 mAh`)**:
    - Live sysfs inspection on the H10 caught a `10×` typo in MediaTek's stock MT6357 kernel fuel-gauge driver:
      - `/sys/class/power_supply/battery/charge_full` = `2946000` µAh (`2,946 mAh`, matching `Charge counter = 2857620` µAh at `98%`)
@@ -424,42 +424,70 @@ Flashed via LK bootloader `fastboot` (`vbmeta_a`, `vbmeta_system_a`, `super_line
 
 ---
 
-## 10. LineageOS 23.2 (Android 16 QPR2) — RAM-Only Build & WIP Status
+## 10. LineageOS 23.2 (Android 16 QPR2) — RAM-Only Build & Bluetooth HCI Fix
 
 On branch `lineage-23`, the pipeline was upgraded to **LineageOS 23.2 (Android 16 QPR2 / API 36.1, `BP4A.251205.006`)** using `MisterZtr/LineageOS_gsi` (`lineage-23.2`) + `trebledroid-staging` and compiled **100% in RAM** on `root@192.168.106.9`.
 
 ### Step 10.1: RAM-Only Build Architecture & Android 16 Quirks Solved
 - **RAM Seeding**: Mounted a `200 GiB` `tmpfs` at `/mnt/lineage-ram-src`, seeded it with `43 GiB` from `/mnt/lineage-src/lineage-22/.repo`, and switched branches in-place (`repo init -b lineage-23.2`). Sync completed in 2 attempts (`148 GiB / 200 GiB` in RAM) — drastically faster than HDD syncing.
 - **Android 16 Soong `OUT_DIR` Quirk**: Android 16 Soong rejects absolute `OUT_DIR` paths outside `$TOP` (`platform_testing/Android.bp:728: Path is outside directory`). Solved by mounting `/mnt/lineage-out` (`180 GiB` `tmpfs`) directly at `/build/out` and exporting relative `OUT_DIR=out`.
-- **Android 16 Patches & Dedicated DAP Cleanup (`scripts/remote_build_lineage23.sh`)**:
+- **Android 16 Patches & Dedicated DAP Cleanup ([`scripts/remote_build_lineage23.sh`](../scripts/remote_build_lineage23.sh))**:
   - Applied `trebledroid`, `trebledroid-staging` (`NetBpfLoad`, `bpfloader`, `StripXpermsCil`, `plat_sepolicy_genfs_202404.cil`, `sdcardfs`, `vndk`), and `personal` patches (~160+ patches; only one unrelated Goodix fingerprint sysfs guard did not apply).
+  - Carried forward all baseline MECHEN H10 fixes (`Generic.kl` `100`/`103`/`108`, `genfscon fuseblk` removal, `system/core/init/selinux.cpp` `PLOG(ERROR)`, `BOARD_SYSTEMIMAGE_FILE_SYSTEM_TYPE := ext4`, `config_deviceLightCapabilities=0`, `VibratorManagerService.java`, `BatteryService.java`, and `WITH_ADB_INSECURE` `ro.adb.secure=0`).
   - Switched `vendor/hardware_overlay/TrebleApp/Android.mk` back to prebuilt `app.apk` (avoiding a separate Gradle/Java 17 build).
   - Updated Bluetooth `connac1x` guard for Android 16's renamed `packages/modules/Bluetooth/system/gd/hci/controller_impl.cc:515`.
-  - Added Android 15/16's 5 granular `telephony.*` `<unavailable-feature>` entries to `overlay/mechen-h10/permissions/mechen_h10_wifi_only.xml`.
+  - Added Android 16 Bluetooth HCI `UNKNOWN_HCI_COMMAND` fix in `packages/modules/Bluetooth/system/gd/hci/hci_layer.cc` (step `# 4a.`, see Step 10.3 below).
+  - Added Android 15/16's 5 granular `telephony.*` `<unavailable-feature>` entries to [`overlay/mechen-h10/permissions/mechen_h10_wifi_only.xml`](../overlay/mechen-h10/permissions/mechen_h10_wifi_only.xml).
   - Appended a `k62v1_64_bsp` override to `device/phh/treble/rw-system.sh` so `MECHEN` / `MECHEN H10` survives boot-time vendor property copying.
-  - Stripped non-DAP apps (`Dialer`, `Contacts`, `Etar`, `Aperture`; lowercase `messaging` added to `remote_build_lineage23.sh` & `verify_images.sh` for the next rebuild).
+  - Stripped non-DAP apps (`Dialer`, `Contacts`, `Etar`, `Messaging`/`messaging`, and `Aperture` via `PRODUCT_NO_CAMERA := true`).
 
-### Step 10.2: Compilation, Packaging & 6/6 Offline Verification
+### Step 10.2: Initial Compilation (`23.2-20261130`)
 - **Build Timing**: Compiled `lineage_arm64_bvN4-bp4a-userdebug` (`197,623 / 197,623` targets, cold Clang toolchain `ccache`) in `3h 25m 18s` (peaked at `83 GiB / 180 GiB` RAM `tmpfs` `/mnt/lineage-out`).
-- **Artifacts (`dist/SHA256SUMS`)**:
+- **Initial Artifacts (`23.2-20261130-VANILLA-EXT4-GSI`)**:
+  - `lineage-23.2-mechen-h10-arm64-bvN4.img`: `ff1b25d09e1d3a4af0610379c6356498618f08e837158e22a5638ec1409e3246` (`1,820 MiB` `super` headroom; `e2fsck`, `avbtool`, `lpdump`, and Android 16 `secilc` merge `1.2M` `merged_sepolicy` all passed with `0` errors).
+  - `super_lineage23.img`: `26625568e1e6232860420a01560d22db4a786e0ed7c5efacd92945e2daea4fcb`.
+- Flashed and booted cleanly on the MECHEN H10, with one issue: Bluetooth remained stuck on "Turning on" (and lowercase `messaging` was still present in the initial `20261130` image).
+
+### Step 10.3: Live ADB Triage & Android 16 Bluetooth HCI Fix (`hci_layer.cc`)
+Live ADB triage on the MECHEN H10 running `23.2-20261130-VANILLA-EXT4-GSI` confirmed **0 crashes across the entire OS** except `com.android.bluetooth`, which hit `8/8` `SIGABRT` crash-loops (leaving the Quick Settings Bluetooth tile permanently stuck on *"Turning on"*):
+
+```text
+W bluetooth: system/gd/hci/hci_layer.cc:221 on_command_status: Received UNEXPECTED command status:UNKNOWN_HCI_COMMAND(0x01) opcode:READ_DEFAULT_ERRONEOUS_DATA_REPORTING(0x0c5a)
+F bluetooth: system/gd/hci/hci_layer.cc:280 handle_command_response: READ_DEFAULT_ERRONEOUS_DATA_REPORTING(0x0c5a) was not expecting status event
+```
+
+- **Root Cause**: MediaTek MT6762/MT6765 `connac1x` Bluetooth controller firmware does not implement standard opcode `READ_DEFAULT_ERRONEOUS_DATA_REPORTING (0x0c5a)` and responds with `CommandStatus(UNKNOWN_HCI_COMMAND)` instead of `CommandComplete`. In Android 16, `packages/modules/Bluetooth/system/gd/hci/hci_layer.cc:258` only allowed converting `CommandStatus(UNKNOWN_HCI_COMMAND)` into a synthetic `CommandComplete` event when `is_vendor_specific` was true — causing `handle_command_response()` to abort for non-vendor opcodes before our `controller_impl.cc` guard was ever reached.
+- **Fix (integrated as step `# 4a.` in [`scripts/remote_build_lineage23.sh`](../scripts/remote_build_lineage23.sh))**:
+  - Dropped the `is_vendor_specific &&` guard on `ErrorCode::UNKNOWN_HCI_COMMAND` in `packages/modules/Bluetooth/system/gd/hci/hci_layer.cc` (marking `bool is_vendor_specific` as `[[maybe_unused]]` to satisfy `-Werror,-Wunused-variable`), allowing standard opcodes returning `UNKNOWN_HCI_COMMAND` to fall through to the existing synthetic `CommandComplete` path (which `controller_impl.cc` already handles safely).
+
+### Step 10.4: Incremental Rebuild (`23.2-20261201`), Packaging & Offline Verification
+- **Bluetooth HCI Rebuild (`lineage23-build-btfix`)**: Compiled `23.2-20261201-VANILLA-EXT4-GSI` (`23,592 / 23,592` targets in **`38m 46s`**), incorporating both the `hci_layer.cc` Bluetooth fix and the lowercase `messaging` package removal (`83a3164954132ccc632bcaf2ce5628355e9d45a43c0a67eeeb59322975ddc712` / `4bab25813e40cba89d6810c88e270225723b6668b6d2798400f74f201a2a11ca`, `1,833 MiB` `super` headroom; `libbluetooth_jni.so` updated from `9cdcfc2f...` to `884954fc...`).
+- **Final v1.0 Release Rebuild (`lineage23-build-v1`)**:
+  - Bundled **Droid-ify `v0.7.8`** (`com.looker.droidify`, prebuilt in `overlay/mechen-h10/prebuilts/Droidify/`, installed to `/system/product/app/Droidify/Droidify.apk`).
+  - Built and bundled **MechenUpdater** (`one.knijn.mechenupdater`, v1.0.0, Material You app in [`apps/MechenUpdater/`](../apps/MechenUpdater/), installed to `/system/system_ext/priv-app/MechenUpdater/MechenUpdater.apk` with `privapp-permissions-mechen-updater.xml` at `/system/system_ext/etc/permissions/`).
+  - Compressed all `super_lineage{20,21,22,23}.img` and raw system images to `.img.xz` (`< 1 GiB` each to comply with GitHub Releases' `2 GiB` per-file upload limit), plus `lineage-23.2-mechen-h10-arm64-bvN4.img.gz` (`1.2 GiB`) for zero-risk `MechenUpdater` DSU testing.
+- **Final v1.0 Release Artifacts (`dist/SHA256SUMS` & Compressed Archives)**:
   ```text
-  ff1b25d09e1d3a4af0610379c6356498618f08e837158e22a5638ec1409e3246  lineage-23.2-mechen-h10-arm64-bvN4.img
+  # GitHub Release compressed archives
+  8788ed4c871641834fa6baa09de168ba8ca474131e12bb296ffdc40c4055d59d  super_lineage23.img.xz
+  91a2d6ac99ac5d1ba76f6df7c442fdc52950776850a82da4a8c1661323938043  lineage-23.2-mechen-h10-arm64-bvN4.img.gz
+  5b887309e806f02147b36c4be6e1bc2043cfcc682f4664fd377f0daac54f0422  lineage-23.2-mechen-h10-arm64-bvN4.img.xz
+
+  # Decompressed images & AVB metadata (dist/SHA256SUMS)
+  daba9f9cab7b719e69b992b54d35a515a5253008db6288efdc51f7907950e696  lineage-23.2-mechen-h10-arm64-bvN4.img
   f2f8e86ff804ec03806e03a73b9f0a56ce01256b76b5e7fc24d5b5a410db0c09  vbmeta_disabled.img
   f2f8e86ff804ec03806e03a73b9f0a56ce01256b76b5e7fc24d5b5a410db0c09  vbmeta_system_disabled.img
-  26625568e1e6232860420a01560d22db4a786e0ed7c5efacd92945e2daea4fcb  super_lineage23.img
+  8aa806376379a2c6d95e98bb1ddd21000249046809eb6eaefd0cb8fc21d39b8f  super_lineage23.img
   ```
-- **Offline Checks**:
-  - `e2fsck -fn`: PASS (`8,608/8,640` files, `0` errors, valid ext4).
-  - `debugfs`: PASS (`SDK=36.1`, `RELEASE=16`, `MECHEN H10`, `VNDK 31`, RRO overlay, `Aperture`/`Dialer`/`Contacts`/`Etar` absent; lowercase `messaging` queued for removal on next rebuild).
-  - `super` budget: PASS (`3,065,294,848 / 4,974,444,544` B, `1,820 MiB` headroom).
-  - `avbtool` (`Flags: 3`) & `lpdump`: PASS.
-  - Android 16 `secilc` merge against stock Android 12 `vendor_a` (`31.0`): **PASS (`1.2M` `merged_sepolicy`, 0 errors)**.
+- **Offline Verification (6/6 Core Checks + 47/47 Edge-Case QA)**:
+  - `e2fsck -fn`: **PASS** — `2.6 GiB` (`2,702,639,104` B) valid ext4, **`0` errors**.
+  - `debugfs`: **PASS** — `SDK=36` (`SDK_FULL=36.1`, `RELEASE=16`, `BP4A.251205.006`), `MECHEN H10`, `VNDK 31`, `treble-overlay-mechen-h10.apk`, `mechen_h10_wifi_only.xml`, `Generic.kl` parity, `Droidify` (`/system/product/app/Droidify`), and `MechenUpdater` (`/system/system_ext/priv-app/MechenUpdater`); **`Aperture`, `Dialer`, `Contacts`, `Etar`, and `messaging` all confirmed absent**.
+  - `super` budget: **PASS** — `system_a` (`2,702,639,104` B) + `vendor_a` (`368,828,416` B) = `3,071,467,520` B <= `4,974,444,544` B (**`1,814 MiB` headroom**); `super_lineage23.img` is `2.8 GiB` sparse (`3,001,340,692` B).
+  - `avbtool` (`Flags: 3`) & `lpdump`: **PASS** — exact stock geometry (`system_a` + `vendor_a` only).
+  - Android 16 `secilc` merge against stock Android 12 `vendor_a` (`31.0`): **PASS** (`0` errors).
+  - [`scripts/test_edgecases_offline.sh`](../scripts/test_edgecases_offline.sh): **47/47 PASSED** (`0` failed, `0` warnings) — deep edge-case validation of kernel `4.19.191` ext4 features on both `system.img` and `com.android.bt.capex` `apex_payload.img`, `libbluetooth_jni.so` HIDL 1.1 + `controller_impl.cc` guard, property/identity truncation (`rw-system.sh` + `build.prop`), 15 DAP unavailable-feature declarations, 6 app root exclusions, SELinux `31.0.cil` mappings, `super` geometry, `vbmeta` flags, and `SHA256SUMS`.
 
-### Step 10.3: Known Issue (WIP — Bluetooth on Android 16)
-- Image flashed and **booted on the MECHEN H10**, but **Bluetooth is currently broken** on Android 16.
-- Offline inspection of `com.android.bt.capex` confirmed:
-  - `apex_payload.img` is valid `ext4` (not EROFS).
-  - HIDL `android.hardware.bluetooth@1.1::IBluetoothHci` is linked in `libbluetooth_jni.so`.
-  - Our `controller_impl.cc` `invalid command complete view` guard is compiled into `libbluetooth_jni.so`.
-  - `persist.bluetooth.system_audio_hal.enabled=true` and `bluetooth.profile.*` properties match working LineageOS 22.2.
-- **Next step**: Capture `adb logcat -b crash -d` and `dumpsys bluetooth_manager` once the MECHEN H10 is connected over ADB to pinpoint the Android 16 `com.android.bt` failure and rebuild with the fix (+ lowercase `messaging` stripped).
+### Step 10.5: Live Hardware Verification (`23.2-20261201-VANILLA-EXT4-GSI`) & QA Script
+- **Upgrade Quirk (`23.2-20261130` → `23.2-20261201`)**: Dirty-flashing `23.2-20261201-VANILLA-EXT4-GSI` over `23.2-20261130` triggered Android RescueParty and required a Factory Data Reset (`userdata` wipe).
+- **Live Result**: After the Factory Data Reset, `23.2-20261201-VANILLA-EXT4-GSI` booted cleanly on the MECHEN H10 and **Bluetooth is live-verified working** (`hci_layer.cc` `UNKNOWN_HCI_COMMAND` + `controller_impl.cc` patches resolved the `connac1x` crash-loop).
+- **Live Regression Script**: Added [`scripts/test_live_device.sh`](../scripts/test_live_device.sh) to run automated post-flash ADB verification across boot completion, tombstones/`logcat -b crash`/`am_crash`, live Bluetooth toggle & HCI checks, identity & DAP properties, excluded hardware features/apps, SELinux, vendor HALs, and NVRAM/NVDATA mounts.

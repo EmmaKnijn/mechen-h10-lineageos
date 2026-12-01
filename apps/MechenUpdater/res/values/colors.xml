@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Launcher icon fallback colors (all UI surfaces use Material You dynamic tokens) -->
+    <color name="ic_launcher_bg">#FF1E3A5F</color>
+    <color name="ic_launcher_fg">#FFD6E4FF</color>
+</resources>
